@@ -221,12 +221,47 @@ async function handleApi(req, res, url) {
   }
   if (p === '/api/admin/state' && m === 'GET') {
     const giveaways = await db.q('SELECT * FROM giveaways ORDER BY id DESC');
-    const entries = await db.q('SELECT id, giveaway_id, discord_username, firm, status, created_at FROM entries ORDER BY id DESC');
-    const winners = await db.q(`SELECT w.id, w.giveaway_id, w.announced, e.discord_username FROM winners w JOIN entries e ON e.id = w.entry_id ORDER BY w.id`);
+    const entries = await db.q('SELECT id, giveaway_id, discord_username, firm, status, created_at FROM entries ORDER BY id ASC');
+    const winners = await db.q(`SELECT w.id, w.giveaway_id, w.announced, e.discord_username, e.firm FROM winners w JOIN entries e ON e.id = w.entry_id ORDER BY w.id`);
+    // Number entries 1,2,3... per giveaway in the order they entered, and
+    // count totals so admin/sir can see the full list at a glance.
+    const perGiveaway = {}, counts = { total: 0, approved: 0, pending: 0, rejected: 0 };
+    const numbered = entries.map(e => {
+      perGiveaway[e.giveaway_id] = perGiveaway[e.giveaway_id] || { n: 0, total: 0, approved: 0, pending: 0, rejected: 0 };
+      const c = perGiveaway[e.giveaway_id];
+      c.n++; c.total++; counts.total++;
+      if (counts[e.status] !== undefined) { counts[e.status]++; c[e.status]++; }
+      return { id: e.id, number: c.n, giveawayId: e.giveaway_id, discordUsername: e.discord_username, firm: e.firm, status: e.status, createdAt: e.created_at, proofUrl: `/api/admin/entries/${e.id}/proof` };
+    });
     return sendJson(res, 200, {
-      giveaways: giveaways.map(g => ({ ...publicGiveaway(g), entriesOpenRaw: bool(g.entries_open), isActive: bool(g.is_active) })),
-      entries: entries.map(e => ({ id: e.id, giveawayId: e.giveaway_id, discordUsername: e.discord_username, firm: e.firm, status: e.status, createdAt: e.created_at, proofUrl: `/api/admin/entries/${e.id}/proof` })),
-      winners: winners.map(w => ({ id: w.id, giveawayId: w.giveaway_id, announced: bool(w.announced), discordUsername: w.discord_username })),
+      giveaways: giveaways.map(g => ({ ...publicGiveaway(g), entriesOpenRaw: bool(g.entries_open), isActive: bool(g.is_active),
+        entryCounts: perGiveaway[g.id] ? { total: perGiveaway[g.id].total, approved: perGiveaway[g.id].approved, pending: perGiveaway[g.id].pending, rejected: perGiveaway[g.id].rejected } : { total: 0, approved: 0, pending: 0, rejected: 0 } })),
+      entries: numbered,
+      entryCounts: counts,
+      winners: winners.map(w => ({ id: w.id, giveawayId: w.giveaway_id, announced: bool(w.announced), discordUsername: w.discord_username, firm: w.firm })),
+    });
+  }
+  // Live Draw presentation data (admin-only: it lists entrant names, and is
+  // meant to be screen-shared by sir on livestream after admin login).
+  const liveMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/live$/);
+  if (liveMatch && m === 'GET') {
+    const gid = Number(liveMatch[1]);
+    const gRows = await db.q('SELECT * FROM giveaways WHERE id = $1', [gid]);
+    if (!gRows.length) return sendJson(res, 404, { error: 'Giveaway not found.' });
+    const entries = await db.q('SELECT id, discord_username, firm, status FROM entries WHERE giveaway_id = $1 ORDER BY id ASC', [gid]);
+    const counts = { total: entries.length, approved: 0, pending: 0, rejected: 0 };
+    const participants = [];
+    entries.forEach((e, i) => {
+      if (counts[e.status] !== undefined) counts[e.status]++;
+      if (e.status === 'approved') participants.push({ number: i + 1, discordUsername: e.discord_username, firm: e.firm });
+    });
+    const winners = await db.q(`SELECT w.announced, e.discord_username, e.firm FROM winners w JOIN entries e ON e.id = w.entry_id WHERE w.giveaway_id = $1 ORDER BY w.id`, [gid]);
+    return sendJson(res, 200, {
+      giveaway: publicGiveaway(gRows[0]),
+      entryCounts: counts,
+      participants,
+      winners: winners.map(w => ({ discordUsername: w.discord_username, firm: w.firm, announced: bool(w.announced) })),
+      announced: winners.length > 0 && winners.every(w => bool(w.announced)),
     });
   }
   const proofMatch = p.match(/^\/api\/admin\/entries\/(\d+)\/proof$/);
@@ -270,7 +305,15 @@ async function handleApi(req, res, url) {
     if (!gRows.length) return sendJson(res, 404, { error: 'Giveaway not found.' });
     const announced = await db.q('SELECT id FROM winners WHERE giveaway_id = $1 AND announced = $2', [gid, db.kind === 'postgres' ? true : 1]);
     if (announced.length) return sendJson(res, 400, { error: 'Winners are already announced for this giveaway.' });
-    const approved = await db.q("SELECT id, discord_username FROM entries WHERE giveaway_id = $1 AND status = 'approved'", [gid]);
+    // Double-draw guard: if winners were already drawn (but not announced),
+    // refuse unless admin explicitly confirms a re-draw. Prevents an
+    // accidental second click on livestream changing the winners.
+    const existing = await db.q(`SELECT e.discord_username FROM winners w JOIN entries e ON e.id = w.entry_id WHERE w.giveaway_id = $1 ORDER BY w.id`, [gid]);
+    const drawBody = await readJson(req).catch(() => ({}));
+    if (existing.length && drawBody.confirmRedraw !== true) {
+      return sendJson(res, 409, { error: 'Winners are already drawn for this giveaway. Confirm to re-draw.', alreadyDrawn: true, winners: existing.map(w => w.discord_username) });
+    }
+    const approved = await db.q("SELECT id, discord_username, firm FROM entries WHERE giveaway_id = $1 AND status = 'approved' ORDER BY id ASC", [gid]);
     if (!approved.length) return sendJson(res, 400, { error: 'No approved entries yet. Approve entries before the draw.' });
     // Cryptographically secure shuffle; only approved entries can win.
     const pool = [...approved];
@@ -278,7 +321,8 @@ async function handleApi(req, res, url) {
     const picked = pool.slice(0, Math.min(gRows[0].winners_count, pool.length));
     await db.q('DELETE FROM winners WHERE giveaway_id = $1', [gid]);
     for (const w of picked) await db.q('INSERT INTO winners (giveaway_id, entry_id, announced) VALUES ($1,$2,$3)', [gid, w.id, db.kind === 'postgres' ? false : 0]);
-    return sendJson(res, 200, { ok: true, winners: picked.map(w => w.discord_username) });
+    return sendJson(res, 200, { ok: true, winners: picked.map(w => w.discord_username),
+      winnerDetails: picked.map(w => ({ discordUsername: w.discord_username, firm: w.firm })) });
   }
   const announceMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/announce$/);
   if (announceMatch && m === 'POST') {
@@ -295,7 +339,7 @@ async function handleApi(req, res, url) {
 /* ---------------- Static files ---------------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/png' };
 function serveStatic(req, res, url) {
-  let file = url.pathname === '/' || url.pathname === '/admin' ? '/index.html' : url.pathname;
+  let file = url.pathname === '/' || url.pathname === '/admin' || url.pathname === '/live' ? '/index.html' : url.pathname;
   const full = path.normalize(path.join(PUBLIC_DIR, file));
   if (!full.startsWith(PUBLIC_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found');
