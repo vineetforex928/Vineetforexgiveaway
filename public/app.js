@@ -11,6 +11,8 @@ const FIRM_LOGOS = {
   'Investabl': '/assets/firms/investabl.png',
 };
 const isAdminPage = location.pathname === '/admin';
+const isLivePage = location.pathname === '/live';
+const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let countdownTimer = null;
 
 function setMsg(id, text, ok) { const el = $(id); el.textContent = text || ''; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
@@ -145,36 +147,69 @@ async function adminFetch(url, opts = {}) {
   if (!res.ok) throw new Error(data.error || 'Request failed.');
   return data;
 }
-async function loadAdmin() {
-  const s = await adminFetch('/api/admin/state');
-  $('loginCard').hidden = true; $('panel').hidden = false;
-  $('giveawayList').innerHTML = s.giveaways.map(g => `
-    <div class="g-row">
-      <b>${esc(g.title)}</b> ${g.isActive ? '<span class="badge approved">Active</span>' : ''}
-      <div class="note">Prize: ${esc(g.prize)} · Ends: ${new Date(g.endsAt).toLocaleString()} · Winners: ${g.winnersCount} · Entries: ${g.entriesOpenRaw ? 'Open' : 'Closed'}${g.registrationLink ? ' · Registration link set ✓' : ' · No registration link yet'}</div>
-      <div class="note">Drawn: ${s.winners.filter(w => w.giveawayId === g.id).map(w => esc(w.discordUsername) + (w.announced ? ' (announced)' : '')).join(', ') || '—'}</div>
-      <div class="actions">
-        <button type="button" class="small ghost" data-edit="${g.id}">Edit</button>
-        <button type="button" class="small" data-draw="${g.id}">🎲 Draw Winners</button>
-        <button type="button" class="small" data-announce="${g.id}">📣 Announce Winners</button>
-      </div>
-    </div>`).join('') || '<p class="note">No giveaway yet. Create the first one above.</p>';
-  $('entryList').innerHTML = s.entries.map(e => `
+let adminState = null;
+function renderEntrySummary() {
+  const c = adminState.entryCounts || { total: 0, approved: 0, pending: 0, rejected: 0 };
+  $('entrySummary').innerHTML = `
+    <div class="summary-box"><span>${c.total}</span><small>Total Entries</small></div>
+    <div class="summary-box ok"><span>${c.approved}</span><small>Approved</small></div>
+    <div class="summary-box warn"><span>${c.pending}</span><small>Pending</small></div>
+    <div class="summary-box bad"><span>${c.rejected}</span><small>Rejected</small></div>`;
+}
+function renderEntries() {
+  if (!adminState) return;
+  const q = $('entrySearch').value.trim().toLowerCase();
+  const status = $('entryStatusFilter').value;
+  const gid = $('entryGiveawayFilter').value;
+  const titleOf = (id) => { const g = adminState.giveaways.find(x => x.id === id); return g ? g.title : ('Giveaway #' + id); };
+  const list = adminState.entries.filter(e =>
+    (!q || e.discordUsername.toLowerCase().includes(q)) &&
+    (!status || e.status === status) &&
+    (!gid || e.giveawayId === Number(gid)));
+  $('entryList').innerHTML = (list.length ? `<p class="note">Showing ${list.length} of ${adminState.entries.length} entries, numbered in entry order.</p>` : '') +
+    (list.map(e => `
     <div class="entry">
-      <b>${esc(e.discordUsername)}</b> · ${esc(e.firm)} <span class="badge ${esc(e.status)}">${esc(e.status)}</span>
-      <div class="note">Giveaway #${e.giveawayId} · ${new Date(e.createdAt).toLocaleString()}</div>
-      <img src="${e.proofUrl}" alt="Proof screenshot" loading="lazy">
+      <div class="entry-head">
+        <span class="entry-number">#${e.number}</span>
+        <b>${esc(e.discordUsername)}</b> · ${esc(e.firm)} <span class="badge ${esc(e.status)}">${esc(e.status)}</span>
+      </div>
+      <div class="note">${esc(titleOf(e.giveawayId))} · ${new Date(e.createdAt).toLocaleString()}</div>
+      <a href="${e.proofUrl}" target="_blank" rel="noopener"><img src="${e.proofUrl}" alt="Proof screenshot" loading="lazy"></a>
       <div class="entry-actions">
         <button type="button" class="small" data-status="approved" data-id="${e.id}">✓ Approve</button>
         <button type="button" class="small ghost" data-status="rejected" data-id="${e.id}">✗ Reject</button>
         <button type="button" class="small ghost" data-status="pending" data-id="${e.id}">Reset</button>
       </div>
-    </div>`).join('') || '<p class="note">No entries yet.</p>';
-
+    </div>`).join('') || '<p class="note">No entries match.</p>');
   document.querySelectorAll('[data-status]').forEach(b => b.addEventListener('click', async () => {
     await adminFetch(`/api/admin/entries/${b.dataset.id}/status`, { method: 'POST', body: JSON.stringify({ status: b.dataset.status }) });
     loadAdmin();
   }));
+}
+async function loadAdmin() {
+  const s = await adminFetch('/api/admin/state');
+  adminState = s;
+  $('loginCard').hidden = true; $('panel').hidden = false;
+  $('giveawayList').innerHTML = s.giveaways.map(g => `
+    <div class="g-row">
+      <b>${esc(g.title)}</b> ${g.isActive ? '<span class="badge approved">Active</span>' : ''}
+      <div class="note">Prize: ${esc(g.prize)} · Ends: ${new Date(g.endsAt).toLocaleString()} · Winners: ${g.winnersCount} · Entries: ${g.entriesOpenRaw ? 'Open' : 'Closed'}${g.registrationLink ? ' · Registration link set ✓' : ' · No registration link yet'}</div>
+      <div class="note">Entries — Total: <b>${g.entryCounts.total}</b> · Approved: <b>${g.entryCounts.approved}</b> · Pending: <b>${g.entryCounts.pending}</b> · Rejected: <b>${g.entryCounts.rejected}</b></div>
+      <div class="note">Drawn: ${s.winners.filter(w => w.giveawayId === g.id).map(w => esc(w.discordUsername) + (w.announced ? ' (announced)' : '')).join(', ') || '—'}</div>
+      <div class="actions">
+        <button type="button" class="small ghost" data-edit="${g.id}">Edit</button>
+        <a class="live-link-btn" href="/live?g=${g.id}" target="_blank" rel="noopener">🎥 Live Draw</a>
+        <button type="button" class="small ghost" data-draw="${g.id}">🎲 Draw Winners</button>
+        <button type="button" class="small ghost" data-announce="${g.id}">📣 Announce Winners</button>
+      </div>
+    </div>`).join('') || '<p class="note">No giveaway yet. Create the first one above.</p>';
+  const gf = $('entryGiveawayFilter');
+  const keep = gf.value;
+  gf.innerHTML = '<option value="">All giveaways</option>' + s.giveaways.map(g => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
+  gf.value = keep;
+  renderEntrySummary();
+  renderEntries();
+
   document.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
     const g = s.giveaways.find(x => x.id === Number(b.dataset.edit));
     $('gId').value = g.id; $('gTitleIn').value = g.title; $('gPrizeIn').value = g.prize;
@@ -186,7 +221,13 @@ async function loadAdmin() {
   document.querySelectorAll('[data-draw]').forEach(b => b.addEventListener('click', async () => {
     try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: '{}' });
       alert('Winners drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
-    } catch (err) { alert(err.message); }
+    } catch (err) {
+      if (/already drawn/i.test(err.message) && confirm(err.message + '\n\nRe-draw winners? The previous drawn winners will be replaced.')) {
+        try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: JSON.stringify({ confirmRedraw: true }) });
+          alert('Winners re-drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
+        } catch (e2) { alert(e2.message); }
+      } else alert(err.message);
+    }
   }));
   document.querySelectorAll('[data-announce]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm('Announce winners publicly? This also closes entries.')) return;
@@ -194,6 +235,10 @@ async function loadAdmin() {
     catch (err) { alert(err.message); }
   }));
 }
+['entrySearch', 'entryStatusFilter', 'entryGiveawayFilter'].forEach(id => {
+  $(id).addEventListener('input', renderEntries);
+  $(id).addEventListener('change', renderEntries);
+});
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
@@ -225,7 +270,161 @@ $('logoutBtn').addEventListener('click', async () => {
   location.reload();
 });
 
-if (isAdminPage) {
+
+/* ---------------- Live Draw (livestream presentation, admin-only) ---------------- */
+let liveData = null, liveGid = null, liveDrawing = false;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function fireConfetti() {
+  if (reducedMotion) return;
+  const canvas = $('confettiCanvas'), ctx = canvas.getContext('2d');
+  canvas.width = innerWidth; canvas.height = innerHeight;
+  const colors = ['#22d3ee', '#67e8f9', '#fbbf24', '#4ade80', '#f472b6', '#eaf2ff'];
+  const parts = Array.from({ length: 180 }, () => ({
+    x: Math.random() * canvas.width, y: -20 - Math.random() * canvas.height * 0.4,
+    w: 6 + Math.random() * 8, h: 8 + Math.random() * 10,
+    vy: 2.5 + Math.random() * 3.5, vx: -1.5 + Math.random() * 3,
+    rot: Math.random() * Math.PI, vr: -0.1 + Math.random() * 0.2,
+    color: colors[Math.floor(Math.random() * colors.length)],
+  }));
+  const start = performance.now();
+  (function frame(now) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    parts.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.fillStyle = p.color; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+    });
+    if (now - start < 3200) requestAnimationFrame(frame);
+    else ctx.clearRect(0, 0, canvas.width, canvas.height);
+  })(start);
+}
+
+function renderLiveWinners(winners, announced) {
+  $('liveWinners').hidden = !winners.length;
+  $('liveWinnerList').innerHTML = winners.map((w, i) => `
+    <div class="live-winner-card">
+      <span class="live-winner-rank">🏆 Winner ${i + 1}</span>
+      <span class="live-winner-name">${esc(w.discordUsername)}</span>
+      <span class="live-winner-firm">${esc(w.firm || '')}</span>
+    </div>`).join('');
+  $('liveAnnounced').hidden = !announced;
+  $('liveAnnounceBtn').hidden = !(winners.length && !announced);
+}
+
+async function loadLive() {
+  const params = new URLSearchParams(location.search);
+  try {
+    if (params.get('g')) liveGid = Number(params.get('g'));
+    else {
+      const s = await adminFetch('/api/admin/state');
+      const active = s.giveaways.find(g => g.isActive) || s.giveaways[0];
+      if (!active) throw new Error('No giveaway yet. Create one in the admin panel first.');
+      liveGid = active.id;
+    }
+    liveData = await adminFetch(`/api/admin/giveaways/${liveGid}/live`);
+  } catch (err) {
+    $('liveTitle').textContent = 'Admin login required';
+    $('livePrize').innerHTML = 'Please <a class="cyan" href="/admin">log in as admin</a> first, then open Live Draw again.';
+    $('liveDrawBtn').disabled = true;
+    setMsg('liveMsg', err.message, false);
+    return;
+  }
+  const g = liveData.giveaway, c = liveData.entryCounts;
+  $('liveTitle').textContent = g.title;
+  $('livePrize').textContent = '🎁 ' + g.prize + ' · ' + g.winnersCount + (g.winnersCount > 1 ? ' winners' : ' winner');
+  $('liveCount').innerHTML = `<b>${c.approved}</b> approved participants in the draw <span class="live-count-sub">(Total entries: ${c.total} · Pending: ${c.pending} · Rejected: ${c.rejected})</span>`;
+  $('liveParticipantsHeading').textContent = `Approved Participants (${liveData.participants.length})`;
+  $('liveParticipants').innerHTML = liveData.participants.length
+    ? liveData.participants.map(p => `<div class="live-participant"><span class="live-p-num">#${p.number}</span><span class="live-p-name">${esc(p.discordUsername)}</span><span class="live-p-firm">${esc(p.firm)}</span></div>`).join('')
+    : '<p class="note">No approved participants yet. Approve entries in the admin panel first.</p>';
+  renderLiveWinners(liveData.winners, liveData.announced);
+  const btn = $('liveDrawBtn');
+  if (liveData.announced) { btn.disabled = true; btn.textContent = '✅ Winners Announced'; }
+  else if (liveData.winners.length) { btn.disabled = false; btn.textContent = '🎲 Re-draw Winners'; }
+  else { btn.disabled = !liveData.participants.length; btn.textContent = '🎲 Draw Winners'; }
+}
+
+async function announceLive() {
+  await adminFetch(`/api/admin/giveaways/${liveGid}/announce`, { method: 'POST', body: '{}' });
+  $('liveAnnounced').hidden = false;
+  $('liveAnnounceBtn').hidden = true;
+  $('liveDrawBtn').disabled = true;
+  $('liveDrawBtn').textContent = '✅ Winners Announced';
+}
+
+$('liveDrawBtn').addEventListener('click', async () => {
+  if (liveDrawing || !liveData) return;
+  const alreadyDrawn = liveData.winners.length > 0 && !liveData.announced;
+  if (alreadyDrawn && !confirm('Winners are already drawn. Re-draw live? The previous drawn winners will be replaced.')) return;
+  liveDrawing = true;
+  const btn = $('liveDrawBtn');
+  btn.disabled = true; btn.textContent = '🎲 Drawing…';
+  setMsg('liveMsg', '', true);
+  $('liveWinners').hidden = true;
+  try {
+    // Server-side crypto-secure draw from approved entries only.
+    const r = await adminFetch(`/api/admin/giveaways/${liveGid}/draw`, {
+      method: 'POST', body: JSON.stringify({ confirmRedraw: alreadyDrawn }) });
+    const winners = r.winnerDetails && r.winnerDetails.length ? r.winnerDetails : r.winners.map(n => ({ discordUsername: n, firm: '' }));
+    // Roulette animation cycling participant names (visual only — the
+    // winners above already came from the secure server draw).
+    if (!reducedMotion && liveData.participants.length > 1) {
+      $('liveRoulette').hidden = false;
+      const names = liveData.participants.map(p => p.discordUsername);
+      let delay = 55;
+      const until = Date.now() + 3400;
+      while (Date.now() < until) {
+        $('liveRouletteName').textContent = names[Math.floor(Math.random() * names.length)];
+        await sleep(delay);
+        if (until - Date.now() < 1200) delay = Math.min(260, delay * 1.22);
+      }
+      $('liveRoulette').hidden = true;
+    }
+    // Reveal winners one by one with celebration.
+    $('liveWinners').hidden = false;
+    $('liveWinnerList').innerHTML = '';
+    for (let i = 0; i < winners.length; i++) {
+      const w = winners[i];
+      const card = document.createElement('div');
+      card.className = 'live-winner-card reveal';
+      card.innerHTML = `<span class="live-winner-rank">🏆 Winner ${i + 1}</span><span class="live-winner-name">${esc(w.discordUsername)}</span><span class="live-winner-firm">${esc(w.firm || '')}</span>`;
+      $('liveWinnerList').appendChild(card);
+      fireConfetti();
+      if (!reducedMotion) await sleep(1100);
+    }
+    liveData.winners = winners;
+    // One-click experience: announce publicly right after the live reveal.
+    try {
+      await announceLive();
+      liveData.announced = true;
+    } catch (err) {
+      $('liveAnnounceBtn').hidden = false;
+      btn.disabled = false; btn.textContent = '🎲 Re-draw Winners';
+      setMsg('liveMsg', 'Winners drawn! Announce failed (' + err.message + ') — press Announce Winners.', false);
+    }
+  } catch (err) {
+    setMsg('liveMsg', err.message, false);
+    btn.disabled = false;
+    btn.textContent = alreadyDrawn ? '🎲 Re-draw Winners' : '🎲 Draw Winners';
+  }
+  liveDrawing = false;
+});
+$('liveAnnounceBtn').addEventListener('click', async () => {
+  try { await announceLive(); liveData.announced = true; }
+  catch (err) { setMsg('liveMsg', err.message, false); }
+});
+$('liveFullscreenBtn').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => setMsg('liveMsg', 'Fullscreen is not available in this browser.', false));
+});
+
+if (isLivePage) {
+  $('publicView').hidden = true; $('adminView').hidden = true; $('liveView').hidden = false;
+  document.body.classList.add('live-mode');
+  $('adminLink').hidden = true; $('homeLink').hidden = false;
+  loadLive();
+} else if (isAdminPage) {
   $('publicView').hidden = true; $('adminView').hidden = false;
   $('adminLink').hidden = true; $('homeLink').hidden = false;
   loadAdmin().catch(() => { /* not logged in - show login form */ });

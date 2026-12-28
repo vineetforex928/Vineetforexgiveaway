@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=6">
+<link rel="stylesheet" href="/styles.css?v=7">
 </head>
 <body>
 <header class="hero">
@@ -141,6 +141,17 @@
 
     <section class="card">
       <h2>Entries</h2>
+      <div class="entry-summary" id="entrySummary"></div>
+      <div class="entry-filters">
+        <input id="entrySearch" type="search" placeholder="🔍 Search Discord username…" autocomplete="off">
+        <select id="entryStatusFilter">
+          <option value="">All statuses</option>
+          <option value="approved">Approved</option>
+          <option value="pending">Pending</option>
+          <option value="rejected">Rejected</option>
+        </select>
+        <select id="entryGiveawayFilter"><option value="">All giveaways</option></select>
+      </div>
       <div id="entryList"><p class="note">No entries yet.</p></div>
     </section>
 
@@ -156,11 +167,44 @@
   </div>
 </main>
 
+<main id="liveView" hidden>
+  <canvas id="confettiCanvas" aria-hidden="true"></canvas>
+  <section class="live-stage">
+    <p class="live-kicker">🎥 VINEETFOREX · LIVE WINNER DRAW</p>
+    <h2 class="live-title" id="liveTitle">Loading…</h2>
+    <p class="live-prize" id="livePrize"></p>
+    <p class="live-count" id="liveCount"></p>
+
+    <div class="live-roulette" id="liveRoulette" hidden>
+      <p class="live-roulette-label">Drawing winners…</p>
+      <p class="live-roulette-name" id="liveRouletteName">🎲</p>
+    </div>
+
+    <div class="live-winners" id="liveWinners" hidden>
+      <h3>🏆 Winners 🏆</h3>
+      <div id="liveWinnerList"></div>
+      <p class="live-announced" id="liveAnnounced" hidden>✅ Winners announced publicly on the giveaway page.</p>
+    </div>
+
+    <div class="live-actions">
+      <button type="button" id="liveDrawBtn" class="live-draw-btn">🎲 Draw Winners</button>
+      <button type="button" id="liveAnnounceBtn" class="ghost" hidden>📣 Announce Winners</button>
+      <button type="button" id="liveFullscreenBtn" class="ghost">⛶ Fullscreen</button>
+      <a class="live-back" href="/admin">← Back to Admin</a>
+    </div>
+    <p class="msg" id="liveMsg"></p>
+
+    <h3 class="live-participants-heading" id="liveParticipantsHeading">Approved Participants</h3>
+    <div class="live-participants" id="liveParticipants"><p class="note">Loading participants…</p></div>
+    <p class="note live-note">Only approved entries are in this draw. Winners are picked by a secure server-side draw — one click, fully fair, live in front of everyone.</p>
+  </section>
+</main>
+
 <footer>
   <p>VINEETFOREX Giveaway · Code: <strong class="cyan">VINEETFOREX</strong></p>
   <p class="note">Trading involves risk. This giveaway is a promotional event; winners are selected only from verified, approved entries.</p>
   <p><a href="/admin" id="adminLink">Admin</a> · <a href="/" id="homeLink" hidden>Back to Giveaway</a></p>
 </footer>
-<script src="/app.js?v=6"></script>
+<script src="/app.js?v=7"></script>
 </body>
 </html>
