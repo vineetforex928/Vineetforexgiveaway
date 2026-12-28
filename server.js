@@ -21,7 +21,9 @@ async function initDb() {
     db = { kind: 'postgres', q: async (sql, p = []) => (await pool.query(sql, p)).rows };
     await db.q(`CREATE TABLE IF NOT EXISTS admin_auth (id INT PRIMARY KEY, password_hash TEXT NOT NULL)`);
     await db.q(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL)`);
-    await db.q(`CREATE TABLE IF NOT EXISTS giveaways (id SERIAL PRIMARY KEY, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TIMESTAMPTZ NOT NULL, winners_count INT NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', entries_open BOOLEAN NOT NULL DEFAULT TRUE, is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await db.q(`CREATE TABLE IF NOT EXISTS giveaways (id SERIAL PRIMARY KEY, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TIMESTAMPTZ NOT NULL, winners_count INT NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', registration_link TEXT NOT NULL DEFAULT '', entries_open BOOLEAN NOT NULL DEFAULT TRUE, is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    // Backward-compatible migration for existing Neon databases.
+    await db.q(`ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS registration_link TEXT NOT NULL DEFAULT ''`);
     await db.q(`CREATE TABLE IF NOT EXISTS entries (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BYTEA NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(giveaway_id, username_lower))`);
     await db.q(`CREATE TABLE IF NOT EXISTS winners (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, entry_id INT NOT NULL REFERENCES entries(id) ON DELETE CASCADE, announced BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
   } else {
@@ -30,9 +32,12 @@ async function initDb() {
     const sq = new DatabaseSync(file);
     sq.exec(`CREATE TABLE IF NOT EXISTS admin_auth (id INTEGER PRIMARY KEY, password_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', entries_open INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', registration_link TEXT NOT NULL DEFAULT '', entries_open INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
       CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BLOB NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(giveaway_id, username_lower));
       CREATE TABLE IF NOT EXISTS winners (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, entry_id INTEGER NOT NULL, announced INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+    // Backward-compatible migration for existing local SQLite databases.
+    const cols = sq.prepare('PRAGMA table_info(giveaways)').all().map(c => c.name);
+    if (!cols.includes('registration_link')) sq.exec(`ALTER TABLE giveaways ADD COLUMN registration_link TEXT NOT NULL DEFAULT ''`);
     const conv = (sql) => { let i = 0; return sql.replace(/\$\d+/g, () => '?'); };
     db = { kind: 'sqlite', q: async (sql, p = []) => {
       const stmt = sq.prepare(conv(sql).replace(/RETURNING id/i, ''));
@@ -106,6 +111,13 @@ async function isAdmin(req) {
   return rows.length && new Date(rows[0].expires_at).getTime() > Date.now();
 }
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+// Registration link: empty (placeholder shown publicly) or a valid http/https URL.
+function validRegistrationLink(s) {
+  if (!s) return true;
+  if (s.length > 500) return false;
+  try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:'; }
+  catch { return false; }
+}
 
 function detectImage(buf) {
   if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
@@ -121,7 +133,7 @@ async function currentGiveaway() {
 }
 function publicGiveaway(g) {
   if (!g) return null;
-  return { id: g.id, title: g.title, prize: g.prize, endsAt: new Date(g.ends_at).toISOString(), winnersCount: g.winners_count, rules: g.rules, entriesOpen: bool(g.entries_open) && new Date(g.ends_at).getTime() > Date.now() };
+  return { id: g.id, title: g.title, prize: g.prize, endsAt: new Date(g.ends_at).toISOString(), winnersCount: g.winners_count, rules: g.rules, registrationLink: g.registration_link || '', entriesOpen: bool(g.entries_open) && new Date(g.ends_at).getTime() > Date.now() };
 }
 
 /* ---------------- Routes ---------------- */
@@ -235,18 +247,20 @@ async function handleApi(req, res, url) {
   if (p === '/api/admin/giveaways' && m === 'POST') {
     const body = await readJson(req).catch(() => ({}));
     const title = clean(body.title, 120), prize = clean(body.prize, 200), rules = clean(body.rules, 3000);
+    const registrationLink = clean(body.registrationLink, 500);
     const endsAt = new Date(body.endsAt);
     const winnersCount = Math.min(100, Math.max(1, parseInt(body.winnersCount, 10) || 1));
     if (!title || !prize || isNaN(endsAt)) return sendJson(res, 400, { error: 'Title, prize and a valid end date are required.' });
+    if (!validRegistrationLink(registrationLink)) return sendJson(res, 400, { error: 'Registration link must be a valid http:// or https:// URL, or left empty.' });
     if (body.id) {
-      await db.q('UPDATE giveaways SET title=$1, prize=$2, ends_at=$3, winners_count=$4, rules=$5, entries_open=$6, is_active=$7 WHERE id=$8',
-        [title, prize, endsAt.toISOString(), winnersCount, rules, !!body.entriesOpen, body.isActive !== false, Number(body.id)]);
+      await db.q('UPDATE giveaways SET title=$1, prize=$2, ends_at=$3, winners_count=$4, rules=$5, registration_link=$6, entries_open=$7, is_active=$8 WHERE id=$9',
+        [title, prize, endsAt.toISOString(), winnersCount, rules, registrationLink, !!body.entriesOpen, body.isActive !== false, Number(body.id)]);
       return sendJson(res, 200, { ok: true, id: Number(body.id) });
     }
     // New giveaway becomes the active one; previous giveaways stay saved.
     await db.q('UPDATE giveaways SET is_active = $1', [db.kind === 'postgres' ? false : 0]);
-    const rows = await db.q('INSERT INTO giveaways (title, prize, ends_at, winners_count, rules, entries_open, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-      [title, prize, endsAt.toISOString(), winnersCount, rules, body.entriesOpen !== false, db.kind === 'postgres' ? true : 1]);
+    const rows = await db.q('INSERT INTO giveaways (title, prize, ends_at, winners_count, rules, registration_link, entries_open, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [title, prize, endsAt.toISOString(), winnersCount, rules, registrationLink, body.entriesOpen !== false, db.kind === 'postgres' ? true : 1]);
     return sendJson(res, 201, { ok: true, id: rows[0].id });
   }
   const drawMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/draw$/);
