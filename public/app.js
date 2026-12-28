@@ -15,6 +15,26 @@ let countdownTimer = null;
 
 function setMsg(id, text, ok) { const el = $(id); el.textContent = text || ''; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
 
+
+// Structured participation rules (hero + entry form share the same markup).
+// Shows the fixed rules, the admin-set registration link (or a reserved
+// "coming soon" placeholder while empty), and any extra admin rules text.
+function renderParticipationRules(g) {
+  document.querySelectorAll('[data-participation-rules]').forEach(block => {
+    block.hidden = !g;
+    if (!g) return;
+    const link = (g.registrationLink || '').trim();
+    const btn = block.querySelector('[data-reg-link]');
+    const placeholder = block.querySelector('[data-reg-placeholder]');
+    if (/^https?:\/\//i.test(link)) { btn.href = link; btn.hidden = false; placeholder.hidden = true; }
+    else { btn.hidden = true; btn.removeAttribute('href'); placeholder.hidden = false; }
+    const extra = (g.rules || '').trim();
+    const extraWrap = block.querySelector('[data-additional-rules]');
+    extraWrap.hidden = !extra;
+    block.querySelector('[data-additional-rules-text]').textContent = extra;
+  });
+}
+
 async function loadPublic() {
   const data = await (await fetch('/api/public')).json();
   $('firms').innerHTML = data.firms.map(f => `
@@ -35,10 +55,7 @@ async function loadPublic() {
   if (g) {
     $('gTitle').textContent = g.title;
     $('gPrize').textContent = '🎁 ' + g.prize + ' · ' + g.winnersCount + (g.winnersCount > 1 ? ' winners' : ' winner');
-    $('gRules').textContent = g.rules || '';
-    const hasRules = Boolean((g.rules || '').trim());
-    $('entryRulesText').textContent = hasRules ? g.rules : '';
-    $('entryRules').hidden = !hasRules;
+    renderParticipationRules(g);
     $('countdown').hidden = false;
     const end = new Date(g.endsAt).getTime();
     const tick = () => {
@@ -51,8 +68,7 @@ async function loadPublic() {
     tick(); clearInterval(countdownTimer); countdownTimer = setInterval(tick, 1000);
     if (!g.entriesOpen) { $('submitBtn').disabled = true; setMsg('entryMsg', 'Entries are closed for this giveaway.', false); }
   } else {
-    $('entryRules').hidden = true;
-    $('entryRulesText').textContent = '';
+    renderParticipationRules(null);
     $('submitBtn').disabled = true;
     setMsg('entryMsg', 'Entries will open when the next giveaway is announced.', false);
   }
@@ -139,7 +155,7 @@ async function loadAdmin() {
   $('giveawayList').innerHTML = s.giveaways.map(g => `
     <div class="g-row">
       <b>${esc(g.title)}</b> ${g.isActive ? '<span class="badge approved">Active</span>' : ''}
-      <div class="note">Prize: ${esc(g.prize)} · Ends: ${new Date(g.endsAt).toLocaleString()} · Winners: ${g.winnersCount} · Entries: ${g.entriesOpenRaw ? 'Open' : 'Closed'}</div>
+      <div class="note">Prize: ${esc(g.prize)} · Ends: ${new Date(g.endsAt).toLocaleString()} · Winners: ${g.winnersCount} · Entries: ${g.entriesOpenRaw ? 'Open' : 'Closed'}${g.registrationLink ? ' · Registration link set ✓' : ' · No registration link yet'}</div>
       <div class="note">Drawn: ${s.winners.filter(w => w.giveawayId === g.id).map(w => esc(w.discordUsername) + (w.announced ? ' (announced)' : '')).join(', ') || '—'}</div>
       <div class="actions">
         <button type="button" class="small ghost" data-edit="${g.id}">Edit</button>
@@ -166,7 +182,7 @@ async function loadAdmin() {
   document.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
     const g = s.giveaways.find(x => x.id === Number(b.dataset.edit));
     $('gId').value = g.id; $('gTitleIn').value = g.title; $('gPrizeIn').value = g.prize;
-    $('gWinnersIn').value = g.winnersCount; $('gRulesIn').value = g.rules; $('gOpenIn').checked = g.entriesOpenRaw;
+    $('gWinnersIn').value = g.winnersCount; $('gRulesIn').value = g.rules; $('gRegLinkIn').value = g.registrationLink || ''; $('gOpenIn').checked = g.entriesOpenRaw;
     const d = new Date(g.endsAt); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
     $('gEndsIn').value = d.toISOString().slice(0, 16);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -196,7 +212,7 @@ $('giveawayForm').addEventListener('submit', async (e) => {
       id: $('gId').value ? Number($('gId').value) : undefined,
       title: $('gTitleIn').value, prize: $('gPrizeIn').value,
       endsAt: new Date($('gEndsIn').value).toISOString(),
-      winnersCount: Number($('gWinnersIn').value), rules: $('gRulesIn').value,
+      winnersCount: Number($('gWinnersIn').value), rules: $('gRulesIn').value, registrationLink: $('gRegLinkIn').value.trim(),
       entriesOpen: $('gOpenIn').checked, isActive: true }) });
     setMsg('gMsg', '✅ Giveaway saved.', true); loadAdmin();
   } catch (err) { setMsg('gMsg', err.message, false); }
