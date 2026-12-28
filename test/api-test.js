@@ -32,8 +32,10 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=9', home.includes('/app.js?v=9') && home.includes('/styles.css?v=9'));
+    check('Asset version bumped to v=10', home.includes('/app.js?v=10') && home.includes('/styles.css?v=10'));
     check('Entry form has Full Name + Email ID fields', home.includes('Your Full Name') && home.includes('id="fullName"') && home.includes('Email ID') && home.includes('id="email"') && home.includes('type="email"'));
+    check('Winners display duration option present (12h default)', home.includes('id="gDisplayHoursIn"') && home.includes('Show Winners on Public Page For') && home.includes('<option value="12" selected>12 hours</option>') && home.includes('<option value="0">Always</option>'));
+    check('Emergency reset markup present (live)', home.includes('id="liveResetBtn"') && home.includes('Reset Winners (Emergency)'));
     check('Live winner-count selector markup present', home.includes('id="liveWinnerCount"') && home.includes('Number of Winners') && home.includes('id="liveWinnerMinus"') && home.includes('id="liveWinnerPlus"') && home.includes('id="liveWinnerCountHint"'));
     check('Entries summary + filters + live draw markup present', home.includes('id="entrySummary"') && home.includes('id="entrySearch"') && home.includes('id="entryStatusFilter"') && home.includes('id="liveView"') && home.includes('id="liveDrawBtn"') && home.includes('LIVE WINNER DRAW'));
     r = await fetch(BASE + '/live'); check('Live draw page renders', r.status === 200 && (await r.text()).includes('liveDrawBtn'));
@@ -204,6 +206,69 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Announce custom-count winners works', a.status === 200);
     a = await call('GET', '/api/public');
     check('Public shows 2 announced winners for this giveaway', a.data.winners.filter(w => w.discordUsername.startsWith('Count_')).length === 2);
+
+    // Winners display window: default 12 hours from announce.
+    a = await call('GET', '/api/public');
+    check('Winners display defaults to 12 hours', a.data.giveaway.winnersDisplayHours === 12);
+    a = await call('GET', '/api/admin/state', null, true);
+    const g2state = a.data.giveaways.find(g => g.id === gid2);
+    check('Admin sees winners visible + hide time', g2state.winnersVisible === true && !!g2state.winnersVisibleUntil &&
+      Math.abs(new Date(g2state.winnersVisibleUntil) - Date.now() - 12 * 3600000) < 5 * 60000);
+    a = await call('POST', '/api/admin/giveaways', { id: gid2, title: 'Count Test Giveaway', prize: '2 x $5K Accounts',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 2, rules: '', winnersDisplayHours: 5, entriesOpen: false }, true);
+    check('Invalid winners display duration rejected', a.status === 400);
+    // Hide now / show again
+    a = await call('POST', `/api/admin/giveaways/${gid2}/hide-winners`, {}, true);
+    check('Hide winners now works', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Winners hidden from public after Hide Now', a.data.winners.length === 0);
+    a = await call('GET', '/api/admin/state', null, true);
+    check('Admin still sees hidden winners', a.data.winners.filter(w => w.giveawayId === gid2).length === 2);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/show-winners`, {}, true);
+    check('Show winners again works', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Winners public again after Show', a.data.winners.length === 2);
+    // Expiry: move announced_at 13 hours into the past directly in the DB.
+    const { DatabaseSync } = require('node:sqlite');
+    const sq = new DatabaseSync(tmpDb);
+    sq.prepare('UPDATE giveaways SET announced_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 13 * 3600000).toISOString(), gid2);
+    sq.close();
+    a = await call('GET', '/api/public');
+    check('Winners auto-hide after 12-hour window expires', a.data.winners.length === 0);
+    a = await call('GET', '/api/admin/state', null, true);
+    const g2expired = a.data.giveaways.find(g => g.id === gid2);
+    check('Expired winners still saved for admin', g2expired.winnersVisible === false &&
+      a.data.winners.filter(w => w.giveawayId === gid2).length === 2);
+    // Always option: old announced_at no longer hides winners.
+    a = await call('POST', '/api/admin/giveaways', { id: gid2, title: 'Count Test Giveaway', prize: '2 x $5K Accounts',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 2, rules: '', winnersDisplayHours: 0, entriesOpen: false }, true);
+    check('Always display option saved', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Always option keeps winners public past window', a.data.winners.length === 2 && a.data.giveaway.winnersDisplayHours === 0);
+    // Emergency reset: auth required, clears winners, reopens, keeps entries.
+    a = await call('POST', `/api/admin/giveaways/${gid2}/reset-winners`, {});
+    check('Reset winners blocked without admin login', a.status === 401);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/reset-winners`, {}, true);
+    check('Emergency reset works', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Reset clears public winners and reopens entries', a.data.winners.length === 0 && a.data.giveaway.entriesOpen === true);
+    a = await call('GET', '/api/admin/state', null, true);
+    check('Reset keeps entries, removes winners', a.data.entries.filter(e => e.giveawayId === gid2).length === 4 &&
+      a.data.winners.filter(w => w.giveawayId === gid2).length === 0);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 2 }, true);
+    check('Re-draw works after reset', a.status === 200 && a.data.winners.length === 2);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/announce`, {}, true);
+    check('Re-announce works after reset', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Winners public again after reset + re-draw + announce', a.data.winners.length === 2);
+    // New giveaway starts fresh: previous winners do not show/block.
+    a = await call('POST', '/api/admin/giveaways', { title: 'Fresh Giveaway', prize: '1 x $10K Account',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 1, rules: '', entriesOpen: true }, true);
+    check('New giveaway created after previous winners', a.status === 201 && a.data.id > 0);
+    a = await call('GET', '/api/public');
+    check('New giveaway fresh winners area (old winners not shown)',
+      a.data.giveaway.title === 'Fresh Giveaway' && a.data.winners.length === 0 && a.data.giveaway.winnersDisplayHours === 12);
 
     a = await call('POST', '/api/admin/password', { newPassword: 'new-strong-pass-456' }, true);
     check('Password change works', a.status === 200);
