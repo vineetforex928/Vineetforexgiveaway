@@ -32,7 +32,9 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=6', home.includes('/app.js?v=6') && home.includes('/styles.css?v=6'));
+    check('Asset version bumped to v=7', home.includes('/app.js?v=7') && home.includes('/styles.css?v=7'));
+    check('Entries summary + filters + live draw markup present', home.includes('id="entrySummary"') && home.includes('id="entrySearch"') && home.includes('id="entryStatusFilter"') && home.includes('id="liveView"') && home.includes('id="liveDrawBtn"') && home.includes('LIVE WINNER DRAW'));
+    r = await fetch(BASE + '/live'); check('Live draw page renders', r.status === 200 && (await r.text()).includes('liveDrawBtn'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
@@ -60,6 +62,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Wrong admin password rejected', a.status === 401);
     a = await call('GET', '/api/admin/state');
     check('Admin state blocked without login', a.status === 401);
+    a = await call('GET', '/api/admin/giveaways/1/live');
+    check('Live draw data blocked without admin login', a.status === 401);
     a = await call('POST', '/api/admin/login', { password: 'test-admin-pass-123' });
     check('Admin login works', a.status === 200 && cookie.includes('vf_admin='));
 
@@ -124,8 +128,22 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Status check: approved after admin approve', a.status === 200 && a.data.status === 'approved');
     a = await call('GET', '/api/status?username=SECOND_USER');
     check('Status check: rejected after admin reject', a.status === 200 && a.data.status === 'rejected' && Object.keys(a.data).length === 1);
+    a = await call('GET', '/api/admin/state', null, true);
+    const nRahul = a.data.entries.find(e => e.discordUsername === 'Trader_Rahul');
+    const nSecond = a.data.entries.find(e => e.discordUsername === 'Second_User');
+    check('Admin entries numbered in entry order', nRahul.number === 1 && nSecond.number === 2);
+    check('Admin entry counts summary', a.data.entryCounts.total === 2 && a.data.entryCounts.approved === 1 && a.data.entryCounts.rejected === 1 && a.data.entryCounts.pending === 0);
+    check('Per-giveaway entry counts', a.data.giveaways[0].entryCounts.total === 2 && a.data.giveaways[0].entryCounts.approved === 1);
+    a = await call('GET', `/api/admin/giveaways/${gid}/live`, null, true);
+    check('Live draw: only approved participants, numbered', a.status === 200 && a.data.participants.length === 1 && a.data.participants[0].discordUsername === 'Trader_Rahul' && a.data.participants[0].number === 1 && a.data.entryCounts.total === 2 && a.data.winners.length === 0);
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, {}, true);
     check('Draw picks only approved entry', a.status === 200 && a.data.winners.length === 1 && a.data.winners[0] === 'Trader_Rahul');
+    a = await call('POST', `/api/admin/giveaways/${gid}/draw`, {}, true);
+    check('Double-draw guard blocks accidental re-draw', a.status === 409 && a.data.alreadyDrawn === true);
+    a = await call('POST', `/api/admin/giveaways/${gid}/draw`, { confirmRedraw: true }, true);
+    check('Confirmed re-draw works, still approved only', a.status === 200 && a.data.winners[0] === 'Trader_Rahul');
+    a = await call('GET', `/api/admin/giveaways/${gid}/live`, null, true);
+    check('Live draw shows drawn winners before announce', a.data.winners.length === 1 && a.data.announced === false);
 
     a = await call('GET', '/api/public');
     check('Winner hidden before announce', a.data.winners.length === 0);
@@ -135,6 +153,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Winner public after announce', a.data.winners.length === 1 && a.data.winners[0].discordUsername === 'Trader_Rahul');
     a = await call('POST', '/api/entries', { discordUsername: 'late_user', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entries closed after announce', a.status === 400);
+    a = await call('POST', `/api/admin/giveaways/${gid}/draw`, { confirmRedraw: true }, true);
+    check('Draw blocked after winners announced', a.status === 400);
 
     a = await call('POST', '/api/admin/password', { newPassword: 'new-strong-pass-456' }, true);
     check('Password change works', a.status === 200);
