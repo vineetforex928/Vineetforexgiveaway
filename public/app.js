@@ -17,8 +17,8 @@ function setMsg(id, text, ok) { const el = $(id); el.textContent = text || ''; e
 
 
 // Structured participation rules (hero + entry form share the same markup).
-// Shows the fixed rules, the admin-set registration link (or a reserved
-// "coming soon" placeholder while empty), and any extra admin rules text.
+// Shows the fixed rules and the admin-set registration link (or a reserved
+// "coming soon" placeholder while empty).
 function renderParticipationRules(g) {
   document.querySelectorAll('[data-participation-rules]').forEach(block => {
     block.hidden = !g;
@@ -28,10 +28,6 @@ function renderParticipationRules(g) {
     const placeholder = block.querySelector('[data-reg-placeholder]');
     if (/^https?:\/\//i.test(link)) { btn.href = link; btn.hidden = false; placeholder.hidden = true; }
     else { btn.hidden = true; btn.removeAttribute('href'); placeholder.hidden = false; }
-    const extra = (g.rules || '').trim();
-    const extraWrap = block.querySelector('[data-additional-rules]');
-    extraWrap.hidden = !extra;
-    block.querySelector('[data-additional-rules-text]').textContent = extra;
   });
 }
 
