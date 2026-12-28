@@ -95,3 +95,5 @@ h1,.card h2,.section-title,.rules-heading{font-family:'Sora','Segoe UI',system-u
 .official-pages a{display:flex;align-items:center;gap:10px;background:rgba(12,31,66,.75);border:1px solid var(--line);border-radius:12px;padding:11px 14px;color:var(--text);text-decoration:none;font-weight:700;word-break:break-all;transition:border-color .15s,transform .15s}
 .official-pages a:hover{border-color:var(--cyan);transform:translateY(-1px)}
 @media(prefers-reduced-motion:reduce){.official-pages a{transition:none}}
+
+[hidden]{display:none!important}
