@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.13.0"},"description":"VINEETFOREX Giveaway - standalone website (opens in any browser)","engines":{"node":">=20"},"main":"server.js","name":"vineetforex-giveaway","scripts":{"start":"node server.js","test":"node test/api-test.js"},"type":"commonjs","version":"1.0.0"}

@@ -1,0 +1,286 @@
+'use strict';
+/* VINEETFOREX Giveaway - standalone server (no framework, only `pg` for production DB).
+   Production: set DATABASE_URL (Neon free Postgres) -> data survives restarts.
+   Local dev without DATABASE_URL: falls back to a local SQLite file (node:sqlite). */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const FIRMS = ['Shark Funded','Vest Market','Pipstone Capital','Funding Pips','FTM (Funded Trader Market)','Zeno Traders','Investabl'];
+const MAX_PROOF_BYTES = 3 * 1024 * 1024; // 3 MB
+
+/* ---------------- Database layer (Postgres in production, SQLite locally) ---------------- */
+let db; // { q(sql, params) -> rows, kind }
+async function initDb() {
+  if (process.env.DATABASE_URL) {
+    const { Pool } = require('pg');
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+    db = { kind: 'postgres', q: async (sql, p = []) => (await pool.query(sql, p)).rows };
+    await db.q(`CREATE TABLE IF NOT EXISTS admin_auth (id INT PRIMARY KEY, password_hash TEXT NOT NULL)`);
+    await db.q(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL)`);
+    await db.q(`CREATE TABLE IF NOT EXISTS giveaways (id SERIAL PRIMARY KEY, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TIMESTAMPTZ NOT NULL, winners_count INT NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', entries_open BOOLEAN NOT NULL DEFAULT TRUE, is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await db.q(`CREATE TABLE IF NOT EXISTS entries (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BYTEA NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(giveaway_id, username_lower))`);
+    await db.q(`CREATE TABLE IF NOT EXISTS winners (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, entry_id INT NOT NULL REFERENCES entries(id) ON DELETE CASCADE, announced BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  } else {
+    const { DatabaseSync } = require('node:sqlite');
+    const file = process.env.SQLITE_PATH || path.join(__dirname, 'local-data.sqlite');
+    const sq = new DatabaseSync(file);
+    sq.exec(`CREATE TABLE IF NOT EXISTS admin_auth (id INTEGER PRIMARY KEY, password_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', entries_open INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BLOB NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(giveaway_id, username_lower));
+      CREATE TABLE IF NOT EXISTS winners (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, entry_id INTEGER NOT NULL, announced INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+    const conv = (sql) => { let i = 0; return sql.replace(/\$\d+/g, () => '?'); };
+    db = { kind: 'sqlite', q: async (sql, p = []) => {
+      const stmt = sq.prepare(conv(sql).replace(/RETURNING id/i, ''));
+      const params = p.map(v => (v instanceof Buffer ? new Uint8Array(v) : (typeof v === 'boolean' ? (v ? 1 : 0) : v)));
+      if (/^\s*SELECT/i.test(sql)) return stmt.all(...params);
+      const r = stmt.run(...params);
+      return /RETURNING id/i.test(sql) ? [{ id: Number(r.lastInsertRowid) }] : [];
+    }};
+    console.warn('[warn] DATABASE_URL not set - using local SQLite file. On Render free tier this data would be LOST on restart; set DATABASE_URL (Neon) in production.');
+  }
+  // Seed admin password from env on first boot (owner chooses it in hosting settings).
+  const existing = await db.q('SELECT id FROM admin_auth WHERE id = 1');
+  if (!existing.length && process.env.ADMIN_PASSWORD) {
+    await db.q('INSERT INTO admin_auth (id, password_hash) VALUES (1, $1)', [hashPassword(process.env.ADMIN_PASSWORD)]);
+    console.log('[ok] Admin password set from ADMIN_PASSWORD.');
+  }
+}
+const bool = (v) => v === true || v === 1 || v === '1' || v === 'true';
+
+/* ---------------- Security helpers ---------------- */
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pw, salt, 64).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+function verifyPassword(pw, stored) {
+  try {
+    const [, salt, hash] = stored.split('$');
+    const calc = crypto.scryptSync(pw, salt, 64);
+    return crypto.timingSafeEqual(calc, Buffer.from(hash, 'hex'));
+  } catch { return false; }
+}
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+// simple login rate-limit (per IP)
+const loginFails = new Map();
+function loginBlocked(ip) { const r = loginFails.get(ip); return r && r.count >= 8 && Date.now() - r.at < 15 * 60 * 1000; }
+function loginFailed(ip) { const r = loginFails.get(ip) || { count: 0, at: Date.now() }; r.count++; r.at = Date.now(); loginFails.set(ip, r); }
+
+/* ---------------- HTTP helpers ---------------- */
+function sendJson(res, code, obj, headers = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', ...headers });
+  res.end(body);
+}
+function readBody(req, limit = 6 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too-large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+async function readJson(req) { const t = await readBody(req); return t ? JSON.parse(t) : {}; }
+function cookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach(p => { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); });
+  return out;
+}
+async function isAdmin(req) {
+  const token = cookies(req).vf_admin;
+  if (!token) return false;
+  const rows = await db.q('SELECT expires_at FROM sessions WHERE token_hash = $1', [sha256(token)]);
+  return rows.length && new Date(rows[0].expires_at).getTime() > Date.now();
+}
+const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+
+function detectImage(buf) {
+  if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (buf.length > 6 && buf.toString('ascii', 0, 3) === 'GIF') return 'image/gif';
+  return null;
+}
+
+async function currentGiveaway() {
+  const rows = await db.q('SELECT * FROM giveaways WHERE is_active = $1 ORDER BY id DESC LIMIT 1', [db.kind === 'postgres' ? true : 1]);
+  return rows[0] || null;
+}
+function publicGiveaway(g) {
+  if (!g) return null;
+  return { id: g.id, title: g.title, prize: g.prize, endsAt: new Date(g.ends_at).toISOString(), winnersCount: g.winners_count, rules: g.rules, entriesOpen: bool(g.entries_open) && new Date(g.ends_at).getTime() > Date.now() };
+}
+
+/* ---------------- Routes ---------------- */
+async function handleApi(req, res, url) {
+  const p = url.pathname, m = req.method;
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+  if (p === '/api/public' && m === 'GET') {
+    const g = await currentGiveaway();
+    const winners = await db.q(`SELECT w.id, e.discord_username, e.firm, g.title AS giveaway_title, g.prize
+      FROM winners w JOIN entries e ON e.id = w.entry_id JOIN giveaways g ON g.id = w.giveaway_id
+      WHERE w.announced = $1 ORDER BY w.id DESC LIMIT 50`, [db.kind === 'postgres' ? true : 1]);
+    return sendJson(res, 200, { giveaway: publicGiveaway(g), firms: FIRMS,
+      winners: winners.map(w => ({ discordUsername: w.discord_username, firm: w.firm, giveawayTitle: w.giveaway_title, prize: w.prize })) });
+  }
+
+  if (p === '/api/entries' && m === 'POST') {
+    const body = await readJson(req).catch(() => null);
+    if (!body) return sendJson(res, 400, { error: 'Invalid request.' });
+    const username = clean(body.discordUsername, 64);
+    const firm = clean(body.firm, 64);
+    if (!/^[A-Za-z0-9._# -]{2,64}$/.test(username)) return sendJson(res, 400, { error: 'Please enter a valid Discord username.' });
+    if (!FIRMS.includes(firm)) return sendJson(res, 400, { error: 'Please choose your prop firm.' });
+    const g = await currentGiveaway();
+    if (!g || !bool(g.entries_open) || new Date(g.ends_at).getTime() <= Date.now())
+      return sendJson(res, 400, { error: 'Entries are closed right now.' });
+    const b64 = String(body.proofBase64 || '').replace(/^data:[^;]+;base64,/, '');
+    if (!b64) return sendJson(res, 400, { error: 'Proof screenshot is required.' });
+    let proof; try { proof = Buffer.from(b64, 'base64'); } catch { return sendJson(res, 400, { error: 'Proof screenshot could not be read.' }); }
+    if (!proof.length || proof.length > MAX_PROOF_BYTES) return sendJson(res, 400, { error: 'Proof screenshot must be under 3 MB.' });
+    const type = detectImage(proof);
+    if (!type) return sendJson(res, 400, { error: 'Proof must be an image (PNG, JPG, WEBP or GIF).' });
+    try {
+      await db.q('INSERT INTO entries (giveaway_id, discord_username, username_lower, firm, proof, proof_type) VALUES ($1,$2,$3,$4,$5,$6)',
+        [g.id, username, username.toLowerCase(), firm, proof, type]);
+    } catch (e) {
+      if (/unique|duplicate/i.test(e.message)) return sendJson(res, 409, { error: 'This Discord username has already entered this giveaway.' });
+      throw e;
+    }
+    return sendJson(res, 201, { ok: true, message: 'Entry submitted successfully. Good luck!' });
+  }
+
+  /* ---- Admin ---- */
+  if (p === '/api/admin/login' && m === 'POST') {
+    if (loginBlocked(ip)) return sendJson(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
+    const body = await readJson(req).catch(() => ({}));
+    const rows = await db.q('SELECT password_hash FROM admin_auth WHERE id = 1');
+    if (!rows.length) return sendJson(res, 400, { error: 'Admin password is not set yet. Set ADMIN_PASSWORD in hosting settings and restart.' });
+    if (!verifyPassword(String(body.password || ''), rows[0].password_hash)) { loginFailed(ip); return sendJson(res, 401, { error: 'Incorrect password.' }); }
+    loginFails.delete(ip);
+    const token = crypto.randomBytes(32).toString('hex');
+    const expires = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+    await db.q('INSERT INTO sessions (token_hash, expires_at) VALUES ($1,$2)', [sha256(token), expires]);
+    const secure = (req.headers['x-forwarded-proto'] === 'https') ? '; Secure' : '';
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': `vf_admin=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 3600}${secure}` });
+  }
+  if (!p.startsWith('/api/admin/')) return sendJson(res, 404, { error: 'Not found.' });
+  if (!(await isAdmin(req))) return sendJson(res, 401, { error: 'Please log in as admin.' });
+
+  if (p === '/api/admin/logout' && m === 'POST') {
+    const token = cookies(req).vf_admin;
+    if (token) await db.q('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'vf_admin=; HttpOnly; Path=/; Max-Age=0' });
+  }
+  if (p === '/api/admin/password' && m === 'POST') {
+    const body = await readJson(req).catch(() => ({}));
+    const pw = String(body.newPassword || '');
+    if (pw.length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
+    const rows = await db.q('SELECT id FROM admin_auth WHERE id = 1');
+    if (rows.length) await db.q('UPDATE admin_auth SET password_hash = $1 WHERE id = 1', [hashPassword(pw)]);
+    else await db.q('INSERT INTO admin_auth (id, password_hash) VALUES (1,$1)', [hashPassword(pw)]);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/state' && m === 'GET') {
+    const giveaways = await db.q('SELECT * FROM giveaways ORDER BY id DESC');
+    const entries = await db.q('SELECT id, giveaway_id, discord_username, firm, status, created_at FROM entries ORDER BY id DESC');
+    const winners = await db.q(`SELECT w.id, w.giveaway_id, w.announced, e.discord_username FROM winners w JOIN entries e ON e.id = w.entry_id ORDER BY w.id`);
+    return sendJson(res, 200, {
+      giveaways: giveaways.map(g => ({ ...publicGiveaway(g), entriesOpenRaw: bool(g.entries_open), isActive: bool(g.is_active) })),
+      entries: entries.map(e => ({ id: e.id, giveawayId: e.giveaway_id, discordUsername: e.discord_username, firm: e.firm, status: e.status, createdAt: e.created_at, proofUrl: `/api/admin/entries/${e.id}/proof` })),
+      winners: winners.map(w => ({ id: w.id, giveawayId: w.giveaway_id, announced: bool(w.announced), discordUsername: w.discord_username })),
+    });
+  }
+  const proofMatch = p.match(/^\/api\/admin\/entries\/(\d+)\/proof$/);
+  if (proofMatch && m === 'GET') {
+    const rows = await db.q('SELECT proof, proof_type FROM entries WHERE id = $1', [Number(proofMatch[1])]);
+    if (!rows.length) return sendJson(res, 404, { error: 'Not found.' });
+    const buf = Buffer.isBuffer(rows[0].proof) ? rows[0].proof : Buffer.from(rows[0].proof);
+    res.writeHead(200, { 'Content-Type': rows[0].proof_type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+    return res.end(buf);
+  }
+  const entryStatus = p.match(/^\/api\/admin\/entries\/(\d+)\/status$/);
+  if (entryStatus && m === 'POST') {
+    const body = await readJson(req).catch(() => ({}));
+    if (!['approved', 'rejected', 'pending'].includes(body.status)) return sendJson(res, 400, { error: 'Invalid status.' });
+    await db.q('UPDATE entries SET status = $1 WHERE id = $2', [body.status, Number(entryStatus[1])]);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/giveaways' && m === 'POST') {
+    const body = await readJson(req).catch(() => ({}));
+    const title = clean(body.title, 120), prize = clean(body.prize, 200), rules = clean(body.rules, 3000);
+    const endsAt = new Date(body.endsAt);
+    const winnersCount = Math.min(100, Math.max(1, parseInt(body.winnersCount, 10) || 1));
+    if (!title || !prize || isNaN(endsAt)) return sendJson(res, 400, { error: 'Title, prize and a valid end date are required.' });
+    if (body.id) {
+      await db.q('UPDATE giveaways SET title=$1, prize=$2, ends_at=$3, winners_count=$4, rules=$5, entries_open=$6, is_active=$7 WHERE id=$8',
+        [title, prize, endsAt.toISOString(), winnersCount, rules, !!body.entriesOpen, body.isActive !== false, Number(body.id)]);
+      return sendJson(res, 200, { ok: true, id: Number(body.id) });
+    }
+    // New giveaway becomes the active one; previous giveaways stay saved.
+    await db.q('UPDATE giveaways SET is_active = $1', [db.kind === 'postgres' ? false : 0]);
+    const rows = await db.q('INSERT INTO giveaways (title, prize, ends_at, winners_count, rules, entries_open, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+      [title, prize, endsAt.toISOString(), winnersCount, rules, body.entriesOpen !== false, db.kind === 'postgres' ? true : 1]);
+    return sendJson(res, 201, { ok: true, id: rows[0].id });
+  }
+  const drawMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/draw$/);
+  if (drawMatch && m === 'POST') {
+    const gid = Number(drawMatch[1]);
+    const gRows = await db.q('SELECT * FROM giveaways WHERE id = $1', [gid]);
+    if (!gRows.length) return sendJson(res, 404, { error: 'Giveaway not found.' });
+    const announced = await db.q('SELECT id FROM winners WHERE giveaway_id = $1 AND announced = $2', [gid, db.kind === 'postgres' ? true : 1]);
+    if (announced.length) return sendJson(res, 400, { error: 'Winners are already announced for this giveaway.' });
+    const approved = await db.q("SELECT id, discord_username FROM entries WHERE giveaway_id = $1 AND status = 'approved'", [gid]);
+    if (!approved.length) return sendJson(res, 400, { error: 'No approved entries yet. Approve entries before the draw.' });
+    // Cryptographically secure shuffle; only approved entries can win.
+    const pool = [...approved];
+    for (let i = pool.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const picked = pool.slice(0, Math.min(gRows[0].winners_count, pool.length));
+    await db.q('DELETE FROM winners WHERE giveaway_id = $1', [gid]);
+    for (const w of picked) await db.q('INSERT INTO winners (giveaway_id, entry_id, announced) VALUES ($1,$2,$3)', [gid, w.id, db.kind === 'postgres' ? false : 0]);
+    return sendJson(res, 200, { ok: true, winners: picked.map(w => w.discord_username) });
+  }
+  const announceMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/announce$/);
+  if (announceMatch && m === 'POST') {
+    const gid = Number(announceMatch[1]);
+    const rows = await db.q('SELECT id FROM winners WHERE giveaway_id = $1', [gid]);
+    if (!rows.length) return sendJson(res, 400, { error: 'Draw the winners first, then announce.' });
+    await db.q('UPDATE winners SET announced = $1 WHERE giveaway_id = $2', [db.kind === 'postgres' ? true : 1, gid]);
+    await db.q('UPDATE giveaways SET entries_open = $1 WHERE id = $2', [db.kind === 'postgres' ? false : 0, gid]);
+    return sendJson(res, 200, { ok: true });
+  }
+  return sendJson(res, 404, { error: 'Not found.' });
+}
+
+/* ---------------- Static files ---------------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/png' };
+function serveStatic(req, res, url) {
+  let file = url.pathname === '/' || url.pathname === '/admin' ? '/index.html' : url.pathname;
+  const full = path.normalize(path.join(PUBLIC_DIR, file));
+  if (!full.startsWith(PUBLIC_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found');
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': file === '/index.html' ? 'no-cache' : 'public, max-age=86400' });
+  fs.createReadStream(full).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/health') return sendJson(res, 200, { ok: true, db: db.kind });
+    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    return serveStatic(req, res, url);
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) sendJson(res, 500, { error: 'Something went wrong. Please try again.' });
+  }
+});
+
+initDb().then(() => server.listen(PORT, () => console.log(`VINEETFOREX Giveaway running on port ${PORT} (db: ${db.kind})`)))
+  .catch((e) => { console.error('Database init failed:', e.message); process.exit(1); });
