@@ -32,7 +32,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=10', home.includes('/app.js?v=10') && home.includes('/styles.css?v=10'));
+    check('Asset version bumped to v=11', home.includes('/app.js?v=11') && home.includes('/styles.css?v=11'));
+    check('Clear entries button markup present', home.includes('id="clearEntriesBtn"') && home.includes('Clear Entries (Next Giveaway Refresh)'));
     check('Entry form has Full Name + Email ID fields', home.includes('Your Full Name') && home.includes('id="fullName"') && home.includes('Email ID') && home.includes('id="email"') && home.includes('type="email"'));
     check('Winners display duration option present (12h default)', home.includes('id="gDisplayHoursIn"') && home.includes('Show Winners on Public Page For') && home.includes('<option value="12" selected>12 hours</option>') && home.includes('<option value="0">Always</option>'));
     check('Emergency reset markup present (live)', home.includes('id="liveResetBtn"') && home.includes('Reset Winners (Emergency)'));
@@ -45,7 +46,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     // Regression: stale cached app.js + fresh HTML left Check Status without a
     // handler, so the form submitted natively and the page jumped to the top.
     check('Status button cannot native-submit', home.includes('type="button" id="statusBtn"'));
-    r = await fetch(BASE + '/app.js');
+    r = await fetch(BASE + '/app.js'); const appJs = await r.clone().text();
+    check('Labelled entry details in admin (name/Discord/email/proof)', ['Full Name:', 'Discord ID:', 'Email ID:', 'Prop Firm:', 'Proof Screenshot:', 'Not provided (old entry)', 'Delete Entry', 'data-clear-entries'].every(t => appJs.includes(t)));
     check('app.js served no-cache', r.status === 200 && (r.headers.get('cache-control') || '').includes('no-cache'));
     r = await fetch(BASE + '/styles.css');
     check('styles.css served no-cache', r.status === 200 && (r.headers.get('cache-control') || '').includes('no-cache'));
@@ -269,6 +271,34 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     a = await call('GET', '/api/public');
     check('New giveaway fresh winners area (old winners not shown)',
       a.data.giveaway.title === 'Fresh Giveaway' && a.data.winners.length === 0 && a.data.giveaway.winnersDisplayHours === 12);
+
+    // Entries detail / delete / clear-refresh for next giveaway.
+    const gid3 = a.data.giveaway.id;
+    for (const u of ['Clear_One', 'Clear_Two']) {
+      a = await call('POST', '/api/entries', { fullName: u + ' Person', email: u.toLowerCase() + '@example.com', discordUsername: u, firm: 'Funding Pips', proofBase64: PNG_1PX });
+    }
+    a = await call('GET', '/api/admin/state', null, true);
+    const clearEntries = a.data.entries.filter(e => e.giveawayId === gid3);
+    check('Entries carry full name + email for admin detail', clearEntries.length === 2 && clearEntries[0].fullName === 'Clear_One Person' && clearEntries[0].email === 'clear_one@example.com');
+    for (const e of clearEntries) await call('POST', `/api/admin/entries/${e.id}/status`, { status: 'approved' }, true);
+    a = await call('POST', `/api/admin/giveaways/${gid3}/draw`, { winnersCount: 1 }, true);
+    a = await call('POST', `/api/admin/giveaways/${gid3}/announce`, {}, true);
+    a = await call('POST', `/api/admin/entries/${clearEntries[0].id}/delete`, {});
+    check('Delete entry blocked without admin login', a.status === 401);
+    a = await call('POST', `/api/admin/giveaways/${gid3}/clear-entries`, {});
+    check('Clear entries blocked without admin login', a.status === 401);
+    a = await call('POST', `/api/admin/entries/${clearEntries[1].id}/delete`, {}, true);
+    check('Delete single entry works', a.status === 200);
+    a = await call('GET', '/api/admin/state', null, true);
+    check('Deleted entry gone, other entry remains', a.data.entries.filter(e => e.giveawayId === gid3).length === 1);
+    a = await call('POST', `/api/admin/giveaways/${gid3}/clear-entries`, {}, true);
+    check('Clear entries works with count', a.status === 200 && a.data.deleted === 1);
+    a = await call('GET', '/api/admin/state', null, true);
+    const g3 = a.data.giveaways.find(g => g.id === gid3);
+    check('Clear resets counts + winners + reopens entries', g3.entryCounts.total === 0 && a.data.winners.filter(w => w.giveawayId === gid3).length === 0 && g3.entriesOpenRaw === true);
+    check('Other giveaway entries untouched by clear', a.data.entries.filter(e => e.giveawayId === gid2).length === 4);
+    a = await call('GET', '/api/public');
+    check('Public winners cleared after entries refresh', a.data.winners.length === 0 && a.data.giveaway.entriesOpen === true);
 
     a = await call('POST', '/api/admin/password', { newPassword: 'new-strong-pass-456' }, true);
     check('Password change works', a.status === 200);
