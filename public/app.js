@@ -95,12 +95,17 @@ const STATUS_MESSAGES = {
   not_found: 'No entry found for this username in the current giveaway.',
   no_giveaway: 'No giveaway is live right now. Please check back when the next giveaway is announced.',
 };
-$('statusForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
+async function checkStatus() {
   const username = $('statusUsername').value.trim();
   const result = $('statusResult');
-  if (!username) return;
-  $('statusBtn').disabled = true;
+  if (!username) {
+    result.hidden = false; result.className = 'status-result neutral';
+    result.textContent = 'Please enter your Discord username.';
+    $('statusUsername').focus({ preventScroll: true });
+    return;
+  }
+  const btn = $('statusBtn');
+  btn.disabled = true; btn.textContent = 'Checking…';
   result.hidden = false; result.className = 'status-result neutral'; result.textContent = 'Checking…';
   try {
     const res = await fetch('/api/status?username=' + encodeURIComponent(username));
@@ -113,8 +118,13 @@ $('statusForm').addEventListener('submit', async (e) => {
     result.className = 'status-result rejected';
     result.textContent = err.message;
   }
-  $('statusBtn').disabled = false;
-});
+  btn.disabled = false; btn.textContent = 'Check Status';
+}
+// Button is type="button" so a click can never trigger a native form submit
+// (page reload / jump to top); Enter in the input submits the form, which we
+// intercept here. Both paths run the same in-place check.
+$('statusBtn').addEventListener('click', checkStatus);
+$('statusForm').addEventListener('submit', (e) => { e.preventDefault(); checkStatus(); });
 
 /* ---------------- Admin ---------------- */
 async function adminFetch(url, opts = {}) {
