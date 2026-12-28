@@ -27,6 +27,13 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
+    // Regression: stale cached app.js + fresh HTML left Check Status without a
+    // handler, so the form submitted natively and the page jumped to the top.
+    check('Status button cannot native-submit', home.includes('type="button" id="statusBtn"'));
+    r = await fetch(BASE + '/app.js');
+    check('app.js served no-cache', r.status === 200 && (r.headers.get('cache-control') || '').includes('no-cache'));
+    r = await fetch(BASE + '/styles.css');
+    check('styles.css served no-cache', r.status === 200 && (r.headers.get('cache-control') || '').includes('no-cache'));
 
     let a = await call('GET', '/api/public');
     check('Public API: no giveaway initially, 7 firms', a.data.giveaway === null && a.data.firms.length === 7);
