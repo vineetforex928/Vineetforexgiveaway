@@ -166,3 +166,8 @@ body.live-mode .hero,body.live-mode footer{display:none}
 /* Winners display window + emergency reset */
 button.danger{border-color:#b91c1c!important;color:#fca5a5!important}
 button.danger:hover{background:rgba(185,28,28,.18)}
+
+.entry-details{display:grid;gap:4px;margin:10px 0;font-size:15px}
+.entry-details span{color:var(--cyan);font-weight:700}
+.entry-details i{color:var(--muted)}
+.entry-clear-row{margin:14px 0;padding:12px;border:1px dashed rgba(185,28,28,.6);border-radius:12px}

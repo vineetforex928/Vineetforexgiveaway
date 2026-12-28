@@ -190,18 +190,31 @@ function renderEntries() {
         <span class="entry-number">#${e.number}</span>
         <b>${esc(e.discordUsername)}</b> · ${esc(e.firm)} <span class="badge ${esc(e.status)}">${esc(e.status)}</span>
       </div>
-      <div class="note">👤 ${esc(e.fullName || '—')} · ✉️ ${e.email ? `<a href="mailto:${esc(e.email)}">${esc(e.email)}</a>` : '—'}</div>
-      <div class="note">${esc(titleOf(e.giveawayId))} · ${new Date(e.createdAt).toLocaleString()}</div>
+      <div class="entry-details">
+        <div><span>Full Name:</span> ${e.fullName ? esc(e.fullName) : '<i>Not provided (old entry)</i>'}</div>
+        <div><span>Discord ID:</span> ${esc(e.discordUsername)}</div>
+        <div><span>Email ID:</span> ${e.email ? `<a href="mailto:${esc(e.email)}">${esc(e.email)}</a>` : '<i>Not provided (old entry)</i>'}</div>
+        <div><span>Prop Firm:</span> ${esc(e.firm)}</div>
+        <div><span>Giveaway:</span> ${esc(titleOf(e.giveawayId))} · ${new Date(e.createdAt).toLocaleString()}</div>
+        <div><span>Proof Screenshot:</span> <a href="${e.proofUrl}" target="_blank" rel="noopener">View full size ↗</a></div>
+      </div>
       <a href="${e.proofUrl}" target="_blank" rel="noopener"><img src="${e.proofUrl}" alt="Proof screenshot" loading="lazy"></a>
       <div class="entry-actions">
         <button type="button" class="small" data-status="approved" data-id="${e.id}">✓ Approve</button>
         <button type="button" class="small ghost" data-status="rejected" data-id="${e.id}">✗ Reject</button>
         <button type="button" class="small ghost" data-status="pending" data-id="${e.id}">Reset</button>
+        <button type="button" class="small ghost danger" data-delete-entry="${e.id}" data-name="${esc(e.discordUsername)}">🗑 Delete Entry</button>
       </div>
     </div>`).join('') || '<p class="note">No entries match.</p>');
   document.querySelectorAll('[data-status]').forEach(b => b.addEventListener('click', async () => {
     await adminFetch(`/api/admin/entries/${b.dataset.id}/status`, { method: 'POST', body: JSON.stringify({ status: b.dataset.status }) });
     loadAdmin();
+  }));
+  document.querySelectorAll('[data-delete-entry]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm(`Delete the entry of "${b.dataset.name}" permanently, including the proof screenshot?\n\nThis cannot be undone.`)) return;
+    try { const r = await adminFetch(`/api/admin/entries/${b.dataset.deleteEntry}/delete`, { method: 'POST', body: '{}' });
+      alert('✅ ' + r.message); loadAdmin();
+    } catch (err) { alert(err.message); }
   }));
 }
 async function loadAdmin() {
@@ -227,6 +240,7 @@ async function loadAdmin() {
           ? `<button type="button" class="small ghost" data-show-winners="${g.id}">👁 Show Winners Again</button>`
           : `<button type="button" class="small ghost" data-hide-winners="${g.id}">🙈 Hide Winners Now</button>`}
         <button type="button" class="small ghost danger" data-reset-winners="${g.id}">🔄 Reset Winners / Refresh (Emergency)</button>
+        <button type="button" class="small ghost danger" data-clear-entries="${g.id}" data-title="${esc(g.title)}" data-count="${g.entryCounts.total}">🗑 Clear Entries (Next Giveaway Refresh)</button>
       </div>
     </div>`).join('') || '<p class="note">No giveaway yet. Create the first one above.</p>';
   const gf = $('entryGiveawayFilter');
@@ -279,6 +293,23 @@ async function loadAdmin() {
     } catch (err) { alert(err.message); }
   }));
 }
+async function clearEntriesFor(gid, title, count) {
+  if (!confirm(`⚠️ CLEAR ALL ${count} ENTRIES of "${title}"?\n\nThis permanently deletes every entry and proof screenshot of this giveaway, resets winners/draw, and reopens entries for the next giveaway.\n\nThis cannot be undone.`)) return;
+  try { const r = await adminFetch(`/api/admin/giveaways/${gid}/clear-entries`, { method: 'POST', body: '{}' });
+    alert('✅ ' + r.message); loadAdmin();
+  } catch (err) { alert(err.message); }
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-clear-entries]');
+  if (b) clearEntriesFor(b.dataset.clearEntries, b.dataset.title, b.dataset.count);
+});
+$('clearEntriesBtn').addEventListener('click', () => {
+  if (!adminState) return;
+  const gid = $('entryGiveawayFilter').value;
+  const g = gid ? adminState.giveaways.find(x => x.id === Number(gid)) : adminState.giveaways.find(x => x.isActive);
+  if (!g) { alert('No giveaway selected. Choose a giveaway in the filter first.'); return; }
+  clearEntriesFor(g.id, g.title, g.entryCounts.total);
+});
 ['entrySearch', 'entryStatusFilter', 'entryGiveawayFilter'].forEach(id => {
   $(id).addEventListener('input', renderEntries);
   $(id).addEventListener('change', renderEntries);
