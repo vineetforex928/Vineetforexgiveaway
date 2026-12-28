@@ -32,7 +32,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=8', home.includes('/app.js?v=8') && home.includes('/styles.css?v=8'));
+    check('Asset version bumped to v=9', home.includes('/app.js?v=9') && home.includes('/styles.css?v=9'));
+    check('Entry form has Full Name + Email ID fields', home.includes('Your Full Name') && home.includes('id="fullName"') && home.includes('Email ID') && home.includes('id="email"') && home.includes('type="email"'));
     check('Live winner-count selector markup present', home.includes('id="liveWinnerCount"') && home.includes('Number of Winners') && home.includes('id="liveWinnerMinus"') && home.includes('id="liveWinnerPlus"') && home.includes('id="liveWinnerCountHint"'));
     check('Entries summary + filters + live draw markup present', home.includes('id="entrySummary"') && home.includes('id="entrySearch"') && home.includes('id="entryStatusFilter"') && home.includes('id="liveView"') && home.includes('id="liveDrawBtn"') && home.includes('LIVE WINNER DRAW'));
     r = await fetch(BASE + '/live'); check('Live draw page renders', r.status === 200 && (await r.text()).includes('liveDrawBtn'));
@@ -51,7 +52,7 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Public API: no giveaway initially, 7 firms', a.data.giveaway === null && a.data.firms.length === 7);
     check('Public API leaks no entry data', !JSON.stringify(a.data).includes('proof'));
 
-    a = await call('POST', '/api/entries', { discordUsername: 'early_bird', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    a = await call('POST', '/api/entries', { fullName: 'Early Bird', email: 'early@example.com', discordUsername: 'early_bird', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entry blocked when no giveaway', a.status === 400);
 
     a = await call('GET', '/api/status?username=early_bird');
@@ -90,23 +91,31 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     a = await call('GET', '/api/admin/state', null, true);
     check('Admin state shows registration link for editing', a.data.giveaways[0].registrationLink === 'https://fundingpips.example.com/register?code=VINEETFOREX');
 
-    a = await call('POST', '/api/entries', { discordUsername: 'Trader_Rahul', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    a = await call('POST', '/api/entries', { email: 'noname@example.com', discordUsername: 'No_Name', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    check('Entry without full name rejected', a.status === 400 && /full name/i.test(a.data.error));
+    a = await call('POST', '/api/entries', { fullName: 'No Email', discordUsername: 'No_Email', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    check('Entry without email rejected', a.status === 400 && /email/i.test(a.data.error));
+    a = await call('POST', '/api/entries', { fullName: 'Bad Email', email: 'not-an-email', discordUsername: 'Bad_Email', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    check('Entry with invalid email rejected', a.status === 400 && /email/i.test(a.data.error));
+    a = await call('POST', '/api/entries', { fullName: 'X', email: 'short@example.com', discordUsername: 'Short_Name', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    check('Entry with too-short full name rejected', a.status === 400);
+    a = await call('POST', '/api/entries', { fullName: '  Rahul Sharma  ', email: '  Rahul.Sharma@Example.COM  ', discordUsername: 'Trader_Rahul', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entry submit works', a.status === 201);
-    a = await call('POST', '/api/entries', { discordUsername: 'trader_rahul', firm: 'Vest Market', proofBase64: PNG_1PX });
+    a = await call('POST', '/api/entries', { fullName: 'Rahul Duplicate', email: 'duplicate@example.com', discordUsername: 'trader_rahul', firm: 'Vest Market', proofBase64: PNG_1PX });
     check('Duplicate username blocked (case-insensitive)', a.status === 409);
-    a = await call('POST', '/api/entries', { discordUsername: 'no_proof_user', firm: 'Shark Funded' });
+    a = await call('POST', '/api/entries', { fullName: 'No Proof', email: 'noproof@example.com', discordUsername: 'no_proof_user', firm: 'Shark Funded' });
     check('Entry without proof blocked', a.status === 400);
-    a = await call('POST', '/api/entries', { discordUsername: 'fake_proof', firm: 'Shark Funded', proofBase64: Buffer.from('not an image').toString('base64') });
+    a = await call('POST', '/api/entries', { fullName: 'Fake Proof', email: 'fake@example.com', discordUsername: 'fake_proof', firm: 'Shark Funded', proofBase64: Buffer.from('not an image').toString('base64') });
     check('Non-image proof blocked', a.status === 400);
-    a = await call('POST', '/api/entries', { discordUsername: 'Second_User', firm: 'FTM (Funded Trader Market)', proofBase64: PNG_1PX });
+    a = await call('POST', '/api/entries', { fullName: 'Second User', email: 'second@example.com', discordUsername: 'Second_User', firm: 'FTM (Funded Trader Market)', proofBase64: PNG_1PX });
     check('Second entry works', a.status === 201);
 
     a = await call('GET', '/api/public');
-    check('Entries still not public', !JSON.stringify(a.data).includes('Trader_Rahul'));
+    check('Entries still not public (no name/email leak)', !/Trader_Rahul|Rahul Sharma|rahul\.sharma@example\.com|fullName|email/i.test(JSON.stringify(a.data)));
 
     a = await call('GET', '/api/status?username=Trader_Rahul');
     check('Status check: pending after submit', a.status === 200 && a.data.status === 'pending');
-    check('Status response leaks no entry data', Object.keys(a.data).length === 1 && !/proof|firm|Shark|Trader/i.test(JSON.stringify(a.data)));
+    check('Status response leaks no entry data (incl. name/email)', Object.keys(a.data).length === 1 && !/proof|firm|Shark|Trader|Rahul Sharma|rahul\.sharma|fullName|email/i.test(JSON.stringify(a.data)));
     a = await call('GET', '/api/status?username=' + encodeURIComponent('  tRaDeR_rAhUl  '));
     check('Status check: case-insensitive + trimmed match', a.status === 200 && a.data.status === 'pending');
     a = await call('GET', '/api/status?username=nobody_here');
@@ -114,6 +123,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
 
     a = await call('GET', '/api/admin/state', null, true);
     check('Admin sees 2 entries', a.data.entries.length === 2);
+    const rahulEntry = a.data.entries.find(e => e.discordUsername === 'Trader_Rahul');
+    check('Admin entry shows full name + email (trimmed, email lowercased)', rahulEntry.fullName === 'Rahul Sharma' && rahulEntry.email === 'rahul.sharma@example.com');
     const [e1, e2] = a.data.entries;
     const proofRes = await fetch(BASE + e1.proofUrl, { headers: { Cookie: cookie } });
     check('Admin can view proof image', proofRes.status === 200 && proofRes.headers.get('content-type') === 'image/png');
@@ -137,6 +148,7 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Per-giveaway entry counts', a.data.giveaways[0].entryCounts.total === 2 && a.data.giveaways[0].entryCounts.approved === 1);
     a = await call('GET', `/api/admin/giveaways/${gid}/live`, null, true);
     check('Live draw: only approved participants, numbered', a.status === 200 && a.data.participants.length === 1 && a.data.participants[0].discordUsername === 'Trader_Rahul' && a.data.participants[0].number === 1 && a.data.entryCounts.total === 2 && a.data.winners.length === 0);
+    check('Live draw leaks no name/email (Discord only)', !/Rahul Sharma|rahul\.sharma|fullName|email/i.test(JSON.stringify(a.data)));
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, {}, true);
     check('Draw picks only approved entry', a.status === 200 && a.data.winners.length === 1 && a.data.winners[0] === 'Trader_Rahul');
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, {}, true);
@@ -152,7 +164,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Announce works', a.status === 200);
     a = await call('GET', '/api/public');
     check('Winner public after announce', a.data.winners.length === 1 && a.data.winners[0].discordUsername === 'Trader_Rahul');
-    a = await call('POST', '/api/entries', { discordUsername: 'late_user', firm: 'Shark Funded', proofBase64: PNG_1PX });
+    check('Public winners leak no name/email', !/Rahul Sharma|rahul\.sharma|fullName|email/i.test(JSON.stringify(a.data.winners)));
+    a = await call('POST', '/api/entries', { fullName: 'Late User', email: 'late@example.com', discordUsername: 'late_user', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entries closed after announce', a.status === 400);
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, { confirmRedraw: true }, true);
     check('Draw blocked after winners announced', a.status === 400);
@@ -163,7 +176,7 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Second giveaway created for winner-count test', a.status === 201 && a.data.id > 0);
     const gid2 = a.data.id;
     for (const name of ['Count_One', 'Count_Two', 'Count_Three', 'Count_Four']) {
-      await call('POST', '/api/entries', { discordUsername: name, firm: 'Shark Funded', proofBase64: PNG_1PX });
+      await call('POST', '/api/entries', { fullName: name.replace('_', ' '), email: name.toLowerCase() + '@example.com', discordUsername: name, firm: 'Shark Funded', proofBase64: PNG_1PX });
     }
     a = await call('GET', '/api/admin/state', null, true);
     const countEntries = a.data.entries.filter(e => e.giveawayId === gid2);
