@@ -32,7 +32,7 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=5', home.includes('/app.js?v=5') && home.includes('/styles.css?v=5'));
+    check('Asset version bumped to v=6', home.includes('/app.js?v=6') && home.includes('/styles.css?v=6'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
