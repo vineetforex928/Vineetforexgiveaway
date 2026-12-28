@@ -24,7 +24,11 @@ async function initDb() {
     await db.q(`CREATE TABLE IF NOT EXISTS giveaways (id SERIAL PRIMARY KEY, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TIMESTAMPTZ NOT NULL, winners_count INT NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', registration_link TEXT NOT NULL DEFAULT '', entries_open BOOLEAN NOT NULL DEFAULT TRUE, is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
     // Backward-compatible migration for existing Neon databases.
     await db.q(`ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS registration_link TEXT NOT NULL DEFAULT ''`);
-    await db.q(`CREATE TABLE IF NOT EXISTS entries (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BYTEA NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(giveaway_id, username_lower))`);
+    await db.q(`CREATE TABLE IF NOT EXISTS entries (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, full_name TEXT, email TEXT, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BYTEA NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(giveaway_id, username_lower))`);
+    // Backward-compatible migration: name/email are nullable so entries
+    // submitted before these fields existed keep working.
+    await db.q(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS full_name TEXT`);
+    await db.q(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS email TEXT`);
     await db.q(`CREATE TABLE IF NOT EXISTS winners (id SERIAL PRIMARY KEY, giveaway_id INT NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE, entry_id INT NOT NULL REFERENCES entries(id) ON DELETE CASCADE, announced BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
   } else {
     const { DatabaseSync } = require('node:sqlite');
@@ -33,11 +37,14 @@ async function initDb() {
     sq.exec(`CREATE TABLE IF NOT EXISTS admin_auth (id INTEGER PRIMARY KEY, password_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT NOT NULL, ends_at TEXT NOT NULL, winners_count INTEGER NOT NULL DEFAULT 1, rules TEXT NOT NULL DEFAULT '', registration_link TEXT NOT NULL DEFAULT '', entries_open INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
-      CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BLOB NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(giveaway_id, username_lower));
+      CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, full_name TEXT, email TEXT, discord_username TEXT NOT NULL, username_lower TEXT NOT NULL, firm TEXT NOT NULL, proof BLOB NOT NULL, proof_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(giveaway_id, username_lower));
       CREATE TABLE IF NOT EXISTS winners (id INTEGER PRIMARY KEY AUTOINCREMENT, giveaway_id INTEGER NOT NULL, entry_id INTEGER NOT NULL, announced INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));`);
     // Backward-compatible migration for existing local SQLite databases.
     const cols = sq.prepare('PRAGMA table_info(giveaways)').all().map(c => c.name);
     if (!cols.includes('registration_link')) sq.exec(`ALTER TABLE giveaways ADD COLUMN registration_link TEXT NOT NULL DEFAULT ''`);
+    const entryCols = sq.prepare('PRAGMA table_info(entries)').all().map(c => c.name);
+    if (!entryCols.includes('full_name')) sq.exec(`ALTER TABLE entries ADD COLUMN full_name TEXT`);
+    if (!entryCols.includes('email')) sq.exec(`ALTER TABLE entries ADD COLUMN email TEXT`);
     const conv = (sql) => { let i = 0; return sql.replace(/\$\d+/g, () => '?'); };
     db = { kind: 'sqlite', q: async (sql, p = []) => {
       const stmt = sq.prepare(conv(sql).replace(/RETURNING id/i, ''));
@@ -153,8 +160,12 @@ async function handleApi(req, res, url) {
   if (p === '/api/entries' && m === 'POST') {
     const body = await readJson(req).catch(() => null);
     if (!body) return sendJson(res, 400, { error: 'Invalid request.' });
+    const fullName = String(body.fullName ?? '').trim();
+    const email = String(body.email ?? '').trim().toLowerCase();
     const username = clean(body.discordUsername, 64);
     const firm = clean(body.firm, 64);
+    if (fullName.length < 2 || fullName.length > 80) return sendJson(res, 400, { error: 'Please enter your full name.' });
+    if (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Please enter a valid email address.' });
     if (!/^[A-Za-z0-9._# -]{2,64}$/.test(username)) return sendJson(res, 400, { error: 'Please enter a valid Discord username.' });
     if (!FIRMS.includes(firm)) return sendJson(res, 400, { error: 'Please choose your prop firm.' });
     const g = await currentGiveaway();
@@ -167,8 +178,8 @@ async function handleApi(req, res, url) {
     const type = detectImage(proof);
     if (!type) return sendJson(res, 400, { error: 'Proof must be an image (PNG, JPG, WEBP or GIF).' });
     try {
-      await db.q('INSERT INTO entries (giveaway_id, discord_username, username_lower, firm, proof, proof_type) VALUES ($1,$2,$3,$4,$5,$6)',
-        [g.id, username, username.toLowerCase(), firm, proof, type]);
+      await db.q('INSERT INTO entries (giveaway_id, full_name, email, discord_username, username_lower, firm, proof, proof_type) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [g.id, fullName, email, username, username.toLowerCase(), firm, proof, type]);
     } catch (e) {
       if (/unique|duplicate/i.test(e.message)) return sendJson(res, 409, { error: 'This Discord username has already entered this giveaway.' });
       throw e;
@@ -221,7 +232,7 @@ async function handleApi(req, res, url) {
   }
   if (p === '/api/admin/state' && m === 'GET') {
     const giveaways = await db.q('SELECT * FROM giveaways ORDER BY id DESC');
-    const entries = await db.q('SELECT id, giveaway_id, discord_username, firm, status, created_at FROM entries ORDER BY id ASC');
+    const entries = await db.q('SELECT id, giveaway_id, full_name, email, discord_username, firm, status, created_at FROM entries ORDER BY id ASC');
     const winners = await db.q(`SELECT w.id, w.giveaway_id, w.announced, e.discord_username, e.firm FROM winners w JOIN entries e ON e.id = w.entry_id ORDER BY w.id`);
     // Number entries 1,2,3... per giveaway in the order they entered, and
     // count totals so admin/sir can see the full list at a glance.
@@ -231,7 +242,7 @@ async function handleApi(req, res, url) {
       const c = perGiveaway[e.giveaway_id];
       c.n++; c.total++; counts.total++;
       if (counts[e.status] !== undefined) { counts[e.status]++; c[e.status]++; }
-      return { id: e.id, number: c.n, giveawayId: e.giveaway_id, discordUsername: e.discord_username, firm: e.firm, status: e.status, createdAt: e.created_at, proofUrl: `/api/admin/entries/${e.id}/proof` };
+      return { id: e.id, number: c.n, giveawayId: e.giveaway_id, fullName: e.full_name || '', email: e.email || '', discordUsername: e.discord_username, firm: e.firm, status: e.status, createdAt: e.created_at, proofUrl: `/api/admin/entries/${e.id}/proof` };
     });
     return sendJson(res, 200, {
       giveaways: giveaways.map(g => ({ ...publicGiveaway(g), entriesOpenRaw: bool(g.entries_open), isActive: bool(g.is_active),
