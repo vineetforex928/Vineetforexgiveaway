@@ -84,6 +84,10 @@ $('proof').addEventListener('change', () => {
 
 $('entryForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const fullName = $('fullName').value.trim();
+  const email = $('email').value.trim().toLowerCase();
+  if (fullName.length < 2 || fullName.length > 80) return setMsg('entryMsg', 'Please enter your full name.', false);
+  if (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setMsg('entryMsg', 'Please enter a valid email address.', false);
   const file = $('proof').files[0];
   if (!file) return setMsg('entryMsg', 'Please upload your proof screenshot.', false);
   if (file.size > 3 * 1024 * 1024) return setMsg('entryMsg', 'Proof screenshot must be under 3 MB.', false);
@@ -93,7 +97,7 @@ $('entryForm').addEventListener('submit', async (e) => {
   });
   try {
     const res = await fetch('/api/entries', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ discordUsername: $('discordUsername').value, firm: $('firm').value, proofBase64 }) });
+      body: JSON.stringify({ fullName, email, discordUsername: $('discordUsername').value, firm: $('firm').value, proofBase64 }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Submission failed.');
     setMsg('entryMsg', '✅ ' + data.message, true);
@@ -163,7 +167,7 @@ function renderEntries() {
   const gid = $('entryGiveawayFilter').value;
   const titleOf = (id) => { const g = adminState.giveaways.find(x => x.id === id); return g ? g.title : ('Giveaway #' + id); };
   const list = adminState.entries.filter(e =>
-    (!q || e.discordUsername.toLowerCase().includes(q)) &&
+    (!q || e.discordUsername.toLowerCase().includes(q) || (e.fullName || '').toLowerCase().includes(q) || (e.email || '').toLowerCase().includes(q)) &&
     (!status || e.status === status) &&
     (!gid || e.giveawayId === Number(gid)));
   $('entryList').innerHTML = (list.length ? `<p class="note">Showing ${list.length} of ${adminState.entries.length} entries, numbered in entry order.</p>` : '') +
@@ -173,6 +177,7 @@ function renderEntries() {
         <span class="entry-number">#${e.number}</span>
         <b>${esc(e.discordUsername)}</b> · ${esc(e.firm)} <span class="badge ${esc(e.status)}">${esc(e.status)}</span>
       </div>
+      <div class="note">👤 ${esc(e.fullName || '—')} · ✉️ ${e.email ? `<a href="mailto:${esc(e.email)}">${esc(e.email)}</a>` : '—'}</div>
       <div class="note">${esc(titleOf(e.giveawayId))} · ${new Date(e.createdAt).toLocaleString()}</div>
       <a href="${e.proofUrl}" target="_blank" rel="noopener"><img src="${e.proofUrl}" alt="Proof screenshot" loading="lazy"></a>
       <div class="entry-actions">

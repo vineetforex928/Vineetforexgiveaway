@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body>
 <header class="hero">
@@ -52,8 +52,14 @@
   <section class="card" id="entryCard">
     <h2>Enter the Giveaway</h2>
     <form id="entryForm">
+      <label>Your Full Name
+        <input id="fullName" type="text" required minlength="2" maxlength="80" placeholder="e.g. Rahul Sharma" autocomplete="name">
+      </label>
       <label>Discord Username
         <input id="discordUsername" required maxlength="64" placeholder="e.g. trader_rahul" autocomplete="off">
+      </label>
+      <label>Email ID
+        <input id="email" type="email" required maxlength="120" placeholder="e.g. rahul@example.com" autocomplete="email">
       </label>
       <label>Prop Firm (where you used the code)
         <select id="firm" required><option value="">Select your prop firm</option></select>
@@ -77,7 +83,7 @@
       <button type="submit" id="submitBtn">Submit Entry</button>
       <p class="msg" id="entryMsg"></p>
     </form>
-    <p class="note">One entry per Discord username. Entries are private and verified by our team — only approved entries enter the winner draw.</p>
+    <p class="note">One entry per Discord username. Your name and email are private, entries are verified by our team — only approved entries enter the winner draw.</p>
   </section>
 
   <section class="card" id="statusCard">
@@ -143,7 +149,7 @@
       <h2>Entries</h2>
       <div class="entry-summary" id="entrySummary"></div>
       <div class="entry-filters">
-        <input id="entrySearch" type="search" placeholder="🔍 Search Discord username…" autocomplete="off">
+        <input id="entrySearch" type="search" placeholder="🔍 Search name, email or Discord username…" autocomplete="off">
         <select id="entryStatusFilter">
           <option value="">All statuses</option>
           <option value="approved">Approved</option>
@@ -215,6 +221,6 @@
   <p class="note">Trading involves risk. This giveaway is a promotional event; winners are selected only from verified, approved entries.</p>
   <p><a href="/admin" id="adminLink">Admin</a> · <a href="/" id="homeLink" hidden>Back to Giveaway</a></p>
 </footer>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>
