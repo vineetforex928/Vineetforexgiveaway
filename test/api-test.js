@@ -32,7 +32,8 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
     check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
     check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
-    check('Asset version bumped to v=7', home.includes('/app.js?v=7') && home.includes('/styles.css?v=7'));
+    check('Asset version bumped to v=8', home.includes('/app.js?v=8') && home.includes('/styles.css?v=8'));
+    check('Live winner-count selector markup present', home.includes('id="liveWinnerCount"') && home.includes('Number of Winners') && home.includes('id="liveWinnerMinus"') && home.includes('id="liveWinnerPlus"') && home.includes('id="liveWinnerCountHint"'));
     check('Entries summary + filters + live draw markup present', home.includes('id="entrySummary"') && home.includes('id="entrySearch"') && home.includes('id="entryStatusFilter"') && home.includes('id="liveView"') && home.includes('id="liveDrawBtn"') && home.includes('LIVE WINNER DRAW'));
     r = await fetch(BASE + '/live'); check('Live draw page renders', r.status === 200 && (await r.text()).includes('liveDrawBtn'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
@@ -155,6 +156,41 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Entries closed after announce', a.status === 400);
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, { confirmRedraw: true }, true);
     check('Draw blocked after winners announced', a.status === 400);
+
+    // Winner count chosen at draw time: 4 approved entries -> draw 2 winners.
+    a = await call('POST', '/api/admin/giveaways', { title: 'Count Test Giveaway', prize: '2 x $5K Accounts',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 3, rules: '', entriesOpen: true }, true);
+    check('Second giveaway created for winner-count test', a.status === 201 && a.data.id > 0);
+    const gid2 = a.data.id;
+    for (const name of ['Count_One', 'Count_Two', 'Count_Three', 'Count_Four']) {
+      await call('POST', '/api/entries', { discordUsername: name, firm: 'Shark Funded', proofBase64: PNG_1PX });
+    }
+    a = await call('GET', '/api/admin/state', null, true);
+    const countEntries = a.data.entries.filter(e => e.giveawayId === gid2);
+    check('4 entries in winner-count giveaway', countEntries.length === 4);
+    for (const e of countEntries) await call('POST', `/api/admin/entries/${e.id}/status`, { status: 'approved' }, true);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 5 }, true);
+    check('Draw count greater than approved rejected', a.status === 400 && /approved/i.test(a.data.error));
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 0 }, true);
+    check('Draw count 0 rejected', a.status === 400);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 2.5 }, true);
+    check('Draw count non-integer rejected', a.status === 400);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 'abc' }, true);
+    check('Draw count non-numeric rejected', a.status === 400);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 2 }, true);
+    check('Custom draw count: exactly 2 distinct winners from 4 approved',
+      a.status === 200 && a.data.winnersCount === 2 && a.data.winners.length === 2 &&
+      new Set(a.data.winners).size === 2 && a.data.winners.every(n => n.startsWith('Count_')));
+    a = await call('GET', '/api/public');
+    check('Stored winnersCount updated to chosen count', a.data.giveaway.winnersCount === 2);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { winnersCount: 2 }, true);
+    check('Double-draw guard still applies with custom count', a.status === 409 && a.data.alreadyDrawn === true);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/draw`, { confirmRedraw: true }, true);
+    check('Default draw count still works (stored count)', a.status === 200 && a.data.winners.length === 2 && new Set(a.data.winners).size === 2);
+    a = await call('POST', `/api/admin/giveaways/${gid2}/announce`, {}, true);
+    check('Announce custom-count winners works', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Public shows 2 announced winners for this giveaway', a.data.winners.filter(w => w.discordUsername.startsWith('Count_')).length === 2);
 
     a = await call('POST', '/api/admin/password', { newPassword: 'new-strong-pass-456' }, true);
     check('Password change works', a.status === 200);
