@@ -315,13 +315,29 @@ async function handleApi(req, res, url) {
     }
     const approved = await db.q("SELECT id, discord_username, firm FROM entries WHERE giveaway_id = $1 AND status = 'approved' ORDER BY id ASC", [gid]);
     if (!approved.length) return sendJson(res, 400, { error: 'No approved entries yet. Approve entries before the draw.' });
+    // Winner count chosen at draw time (e.g. 4 approved entries -> 2 winners).
+    // Omitted = the giveaway's configured count (capped at approved, as before).
+    let winnersCount;
+    if (drawBody.winnersCount === undefined || drawBody.winnersCount === null || drawBody.winnersCount === '') {
+      winnersCount = Math.min(gRows[0].winners_count, approved.length);
+    } else {
+      winnersCount = Number(drawBody.winnersCount);
+      if (!Number.isInteger(winnersCount) || winnersCount < 1) {
+        return sendJson(res, 400, { error: 'Number of winners must be a whole number of at least 1.' });
+      }
+      if (winnersCount > approved.length) {
+        return sendJson(res, 400, { error: `Cannot draw ${winnersCount} winners from ${approved.length} approved participant${approved.length === 1 ? '' : 's'}. Choose ${approved.length} or fewer.` });
+      }
+    }
     // Cryptographically secure shuffle; only approved entries can win.
     const pool = [...approved];
     for (let i = pool.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    const picked = pool.slice(0, Math.min(gRows[0].winners_count, pool.length));
+    const picked = pool.slice(0, winnersCount);
     await db.q('DELETE FROM winners WHERE giveaway_id = $1', [gid]);
     for (const w of picked) await db.q('INSERT INTO winners (giveaway_id, entry_id, announced) VALUES ($1,$2,$3)', [gid, w.id, db.kind === 'postgres' ? false : 0]);
-    return sendJson(res, 200, { ok: true, winners: picked.map(w => w.discord_username),
+    // Store the chosen count so the public page / announce match the draw.
+    await db.q('UPDATE giveaways SET winners_count = $1 WHERE id = $2', [winnersCount, gid]);
+    return sendJson(res, 200, { ok: true, winnersCount, winners: picked.map(w => w.discord_username),
       winnerDetails: picked.map(w => ({ discordUsername: w.discord_username, firm: w.firm })) });
   }
   const announceMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/announce$/);
