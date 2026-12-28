@@ -23,7 +23,7 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     for (let i = 0; i < 50; i++) { try { const r = await fetch(BASE + '/health'); if (r.ok) break; } catch {} await new Promise(r => setTimeout(r, 200)); }
 
     let r = await fetch(BASE + '/'); const home = await r.text();
-    check('Homepage renders', r.status === 200 && home.includes('VINEET') && home.includes('Partner Prop Firms'));
+    check('Homepage renders', r.status === 200 && home.includes('VINEET') && home.includes('Partner Prop Firms') && home.includes('Check Your Entry Status'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
@@ -34,6 +34,11 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
 
     a = await call('POST', '/api/entries', { discordUsername: 'early_bird', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entry blocked when no giveaway', a.status === 400);
+
+    a = await call('GET', '/api/status?username=early_bird');
+    check('Status check: no giveaway state', a.status === 200 && a.data.status === 'no_giveaway');
+    a = await call('GET', '/api/status?username=' + encodeURIComponent('x'.repeat(200)));
+    check('Status check: overlong username rejected', a.status === 400);
 
     a = await call('POST', '/api/admin/login', { password: 'wrong-password' });
     check('Wrong admin password rejected', a.status === 401);
@@ -64,6 +69,14 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     a = await call('GET', '/api/public');
     check('Entries still not public', !JSON.stringify(a.data).includes('Trader_Rahul'));
 
+    a = await call('GET', '/api/status?username=Trader_Rahul');
+    check('Status check: pending after submit', a.status === 200 && a.data.status === 'pending');
+    check('Status response leaks no entry data', Object.keys(a.data).length === 1 && !/proof|firm|Shark|Trader/i.test(JSON.stringify(a.data)));
+    a = await call('GET', '/api/status?username=' + encodeURIComponent('  tRaDeR_rAhUl  '));
+    check('Status check: case-insensitive + trimmed match', a.status === 200 && a.data.status === 'pending');
+    a = await call('GET', '/api/status?username=nobody_here');
+    check('Status check: not found', a.status === 200 && a.data.status === 'not_found');
+
     a = await call('GET', '/api/admin/state', null, true);
     check('Admin sees 2 entries', a.data.entries.length === 2);
     const [e1, e2] = a.data.entries;
@@ -77,6 +90,10 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     const second = a.data.entries.find(e => e.discordUsername === 'Second_User');
     await call('POST', `/api/admin/entries/${rahul.id}/status`, { status: 'approved' }, true);
     await call('POST', `/api/admin/entries/${second.id}/status`, { status: 'rejected' }, true);
+    a = await call('GET', '/api/status?username=trader_rahul');
+    check('Status check: approved after admin approve', a.status === 200 && a.data.status === 'approved');
+    a = await call('GET', '/api/status?username=SECOND_USER');
+    check('Status check: rejected after admin reject', a.status === 200 && a.data.status === 'rejected' && Object.keys(a.data).length === 1);
     a = await call('POST', `/api/admin/giveaways/${gid}/draw`, {}, true);
     check('Draw picks only approved entry', a.status === 200 && a.data.winners.length === 1 && a.data.winners[0] === 'Trader_Rahul');
 
