@@ -36,6 +36,9 @@ async function loadPublic() {
     $('gTitle').textContent = g.title;
     $('gPrize').textContent = '🎁 ' + g.prize + ' · ' + g.winnersCount + (g.winnersCount > 1 ? ' winners' : ' winner');
     $('gRules').textContent = g.rules || '';
+    const hasRules = Boolean((g.rules || '').trim());
+    $('entryRulesText').textContent = hasRules ? g.rules : '';
+    $('entryRules').hidden = !hasRules;
     $('countdown').hidden = false;
     const end = new Date(g.endsAt).getTime();
     const tick = () => {
@@ -48,6 +51,8 @@ async function loadPublic() {
     tick(); clearInterval(countdownTimer); countdownTimer = setInterval(tick, 1000);
     if (!g.entriesOpen) { $('submitBtn').disabled = true; setMsg('entryMsg', 'Entries are closed for this giveaway.', false); }
   } else {
+    $('entryRules').hidden = true;
+    $('entryRulesText').textContent = '';
     $('submitBtn').disabled = true;
     setMsg('entryMsg', 'Entries will open when the next giveaway is announced.', false);
   }
