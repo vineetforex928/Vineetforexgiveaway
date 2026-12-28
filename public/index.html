@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=7">
+<link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body>
 <header class="hero">
@@ -186,6 +186,16 @@
       <p class="live-announced" id="liveAnnounced" hidden>✅ Winners announced publicly on the giveaway page.</p>
     </div>
 
+    <div class="live-winner-count" id="liveWinnerCountBox">
+      <label for="liveWinnerCount">🏆 Number of Winners</label>
+      <div class="winner-stepper">
+        <button type="button" id="liveWinnerMinus" aria-label="One fewer winner">−</button>
+        <input id="liveWinnerCount" type="number" min="1" step="1" value="1" inputmode="numeric">
+        <button type="button" id="liveWinnerPlus" aria-label="One more winner">+</button>
+      </div>
+      <p class="live-winner-count-hint" id="liveWinnerCountHint"></p>
+    </div>
+
     <div class="live-actions">
       <button type="button" id="liveDrawBtn" class="live-draw-btn">🎲 Draw Winners</button>
       <button type="button" id="liveAnnounceBtn" class="ghost" hidden>📣 Announce Winners</button>
@@ -205,6 +215,6 @@
   <p class="note">Trading involves risk. This giveaway is a promotional event; winners are selected only from verified, approved entries.</p>
   <p><a href="/admin" id="adminLink">Admin</a> · <a href="/" id="homeLink" hidden>Back to Giveaway</a></p>
 </footer>
-<script src="/app.js?v=7"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

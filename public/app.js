@@ -199,6 +199,9 @@ async function loadAdmin() {
       <div class="actions">
         <button type="button" class="small ghost" data-edit="${g.id}">Edit</button>
         <a class="live-link-btn" href="/live?g=${g.id}" target="_blank" rel="noopener">🎥 Live Draw</a>
+        <label class="draw-count-label">Winners
+          <input type="number" class="draw-count-input" data-draw-count="${g.id}" min="1" max="${Math.max(1, g.entryCounts.approved)}" step="1" value="${Math.min(g.winnersCount, Math.max(1, g.entryCounts.approved))}" title="Number of winners to draw (max = approved entries)">
+        </label>
         <button type="button" class="small ghost" data-draw="${g.id}">🎲 Draw Winners</button>
         <button type="button" class="small ghost" data-announce="${g.id}">📣 Announce Winners</button>
       </div>
@@ -219,12 +222,15 @@ async function loadAdmin() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
   document.querySelectorAll('[data-draw]').forEach(b => b.addEventListener('click', async () => {
-    try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: '{}' });
-      alert('Winners drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
+    const countInput = document.querySelector(`[data-draw-count="${b.dataset.draw}"]`);
+    const winnersCount = countInput ? Number(countInput.value) : undefined;
+    if (!Number.isInteger(winnersCount) || winnersCount < 1) { alert('Number of winners must be a whole number of at least 1.'); return; }
+    try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: JSON.stringify({ winnersCount }) });
+      alert(r.winners.length + ' winner(s) drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
     } catch (err) {
       if (/already drawn/i.test(err.message) && confirm(err.message + '\n\nRe-draw winners? The previous drawn winners will be replaced.')) {
-        try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: JSON.stringify({ confirmRedraw: true }) });
-          alert('Winners re-drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
+        try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.draw}/draw`, { method: 'POST', body: JSON.stringify({ confirmRedraw: true, winnersCount }) });
+          alert(r.winners.length + ' winner(s) re-drawn (not announced yet): ' + r.winners.join(', ')); loadAdmin();
         } catch (e2) { alert(e2.message); }
       } else alert(err.message);
     }
@@ -312,6 +318,30 @@ function renderLiveWinners(winners, announced) {
   $('liveAnnounceBtn').hidden = !(winners.length && !announced);
 }
 
+function liveApprovedCount() { return liveData ? liveData.participants.length : 0; }
+function clampLiveWinnerCount() {
+  const input = $('liveWinnerCount');
+  const max = Math.max(1, liveApprovedCount());
+  let v = Math.floor(Number(input.value));
+  if (!Number.isFinite(v) || v < 1) v = 1;
+  if (v > max) v = max;
+  input.value = v;
+  return v;
+}
+function updateLiveWinnerCountHint() {
+  const approved = liveApprovedCount();
+  $('liveWinnerCountHint').textContent = approved
+    ? `Choose 1 to ${approved} — ${approved} approved participant${approved === 1 ? '' : 's'} in the draw.`
+    : 'No approved participants yet — approve entries first.';
+}
+function setLiveWinnerCountEnabled(enabled) {
+  ['liveWinnerCount', 'liveWinnerMinus', 'liveWinnerPlus'].forEach(id => { $(id).disabled = !enabled; });
+}
+$('liveWinnerMinus').addEventListener('click', () => { $('liveWinnerCount').value = Number($('liveWinnerCount').value || 1) - 1; clampLiveWinnerCount(); });
+$('liveWinnerPlus').addEventListener('click', () => { $('liveWinnerCount').value = Number($('liveWinnerCount').value || 1) + 1; clampLiveWinnerCount(); });
+$('liveWinnerCount').addEventListener('change', clampLiveWinnerCount);
+$('liveWinnerCount').addEventListener('blur', clampLiveWinnerCount);
+
 async function loadLive() {
   const params = new URLSearchParams(location.search);
   try {
@@ -327,6 +357,7 @@ async function loadLive() {
     $('liveTitle').textContent = 'Admin login required';
     $('livePrize').innerHTML = 'Please <a class="cyan" href="/admin">log in as admin</a> first, then open Live Draw again.';
     $('liveDrawBtn').disabled = true;
+    setLiveWinnerCountEnabled(false);
     setMsg('liveMsg', err.message, false);
     return;
   }
@@ -339,6 +370,13 @@ async function loadLive() {
     ? liveData.participants.map(p => `<div class="live-participant"><span class="live-p-num">#${p.number}</span><span class="live-p-name">${esc(p.discordUsername)}</span><span class="live-p-firm">${esc(p.firm)}</span></div>`).join('')
     : '<p class="note">No approved participants yet. Approve entries in the admin panel first.</p>';
   renderLiveWinners(liveData.winners, liveData.announced);
+  // Winner-count selector: default = configured count, max = approved.
+  const approvedCount = liveData.participants.length;
+  const countInput = $('liveWinnerCount');
+  countInput.max = Math.max(1, approvedCount);
+  countInput.value = Math.min(Math.max(1, g.winnersCount), Math.max(1, approvedCount));
+  updateLiveWinnerCountHint();
+  setLiveWinnerCountEnabled(!liveData.announced && approvedCount > 0);
   const btn = $('liveDrawBtn');
   if (liveData.announced) { btn.disabled = true; btn.textContent = '✅ Winners Announced'; }
   else if (liveData.winners.length) { btn.disabled = false; btn.textContent = '🎲 Re-draw Winners'; }
@@ -351,21 +389,28 @@ async function announceLive() {
   $('liveAnnounceBtn').hidden = true;
   $('liveDrawBtn').disabled = true;
   $('liveDrawBtn').textContent = '✅ Winners Announced';
+  setLiveWinnerCountEnabled(false);
 }
 
 $('liveDrawBtn').addEventListener('click', async () => {
   if (liveDrawing || !liveData) return;
   const alreadyDrawn = liveData.winners.length > 0 && !liveData.announced;
+  const winnersCount = clampLiveWinnerCount();
   if (alreadyDrawn && !confirm('Winners are already drawn. Re-draw live? The previous drawn winners will be replaced.')) return;
   liveDrawing = true;
   const btn = $('liveDrawBtn');
   btn.disabled = true; btn.textContent = '🎲 Drawing…';
+  setLiveWinnerCountEnabled(false);
   setMsg('liveMsg', '', true);
   $('liveWinners').hidden = true;
   try {
     // Server-side crypto-secure draw from approved entries only.
     const r = await adminFetch(`/api/admin/giveaways/${liveGid}/draw`, {
-      method: 'POST', body: JSON.stringify({ confirmRedraw: alreadyDrawn }) });
+      method: 'POST', body: JSON.stringify({ confirmRedraw: alreadyDrawn, winnersCount }) });
+    if (r.winnersCount) {
+      liveData.giveaway.winnersCount = r.winnersCount;
+      $('livePrize').textContent = '🎁 ' + liveData.giveaway.prize + ' · ' + r.winnersCount + (r.winnersCount > 1 ? ' winners' : ' winner');
+    }
     const winners = r.winnerDetails && r.winnerDetails.length ? r.winnerDetails : r.winners.map(n => ({ discordUsername: n, firm: '' }));
     // Roulette animation cycling participant names (visual only — the
     // winners above already came from the secure server draw).
@@ -401,12 +446,14 @@ $('liveDrawBtn').addEventListener('click', async () => {
     } catch (err) {
       $('liveAnnounceBtn').hidden = false;
       btn.disabled = false; btn.textContent = '🎲 Re-draw Winners';
+      setLiveWinnerCountEnabled(true);
       setMsg('liveMsg', 'Winners drawn! Announce failed (' + err.message + ') — press Announce Winners.', false);
     }
   } catch (err) {
     setMsg('liveMsg', err.message, false);
     btn.disabled = false;
     btn.textContent = alreadyDrawn ? '🎲 Re-draw Winners' : '🎲 Draw Winners';
+    setLiveWinnerCountEnabled(true);
   }
   liveDrawing = false;
 });
