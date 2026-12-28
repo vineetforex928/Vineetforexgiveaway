@@ -27,6 +27,12 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
     check('Structured participation rules on homepage', home.includes('Follow the Rules to Participate in the Giveaway') && home.includes('@vineet_forex') && home.includes('Subscribe to the YouTube channel') && home.includes('Register on the link below for'));
     check('Registration link placeholder reserved on homepage', (home.match(/Registration link coming soon/g) || []).length >= 2 && home.includes('data-reg-link'));
     check('Admin form has registration link field', home.includes('id="gRegLinkIn"'));
+    check('Instagram + YouTube brand logos in rules (no emoji icons)', home.includes('aria-label="Instagram"') && home.includes('aria-label="YouTube"') && !home.includes('📸') && !home.includes('▶️'));
+    check('YouTube channel name highlighted', home.includes('class="channel-name">Vineet Tomar FX</strong>'));
+    check('Additional Rules section removed from public page', !home.includes('Additional Rules') && !home.includes('data-additional-rules'));
+    check('VIP Telegram fraud disclaimer present', home.includes('Disclaimer') && home.includes('I do not run any VIP Telegram group') && home.includes('fraud'));
+    check('Official Instagram pages linked', home.includes('Official Instagram page only') && ['vineet_forex','vineet_forex_live','vestmarkets.vineet_forex','sharkfunded.vineet_forex','propfirm.vineet_forex'].every(h => home.includes('https://www.instagram.com/' + h + '/')));
+    check('Asset version bumped to v=5', home.includes('/app.js?v=5') && home.includes('/styles.css?v=5'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
