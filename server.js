@@ -286,7 +286,12 @@ function serveStatic(req, res, url) {
   if (!full.startsWith(PUBLIC_DIR) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found');
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': file === '/index.html' ? 'no-cache' : 'public, max-age=86400' });
+  // HTML/JS/CSS must never be cached long-term: a stale app.js paired with a
+  // fresh index.html leaves new forms without handlers (native submit = page
+  // reload/jump to top). Images can cache for a day.
+  const ext = path.extname(full);
+  const cacheControl = ['.html', '.js', '.css'].includes(ext) ? 'no-cache' : 'public, max-age=86400';
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': cacheControl });
   fs.createReadStream(full).pipe(res);
 }
 
