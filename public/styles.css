@@ -162,3 +162,7 @@ body.live-mode .hero,body.live-mode footer{display:none}
 .winner-stepper input::-webkit-outer-spin-button,.winner-stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .live-winner-count-hint{color:var(--muted);font-weight:600;margin-top:13px;font-size:clamp(14px,2.4vw,17px)}
 @media(max-width:560px){.winner-stepper button{width:54px}.winner-stepper input{width:104px}}
+
+/* Winners display window + emergency reset */
+button.danger{border-color:#b91c1c!important;color:#fca5a5!important}
+button.danger:hover{background:rgba(185,28,28,.18)}

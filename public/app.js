@@ -152,6 +152,19 @@ async function adminFetch(url, opts = {}) {
   return data;
 }
 let adminState = null;
+function displayHoursLabel(h) { return h === 0 ? 'Always' : (h === 72 ? '3 days' : h + ' hours'); }
+function winnersVisibilityNote(g) {
+  const drawn = adminState.winners.some(w => w.giveawayId === g.id && w.announced);
+  if (!drawn) return 'Winners will show publicly for ' + displayHoursLabel(g.winnersDisplayHours) + ' after announce.';
+  if (g.winnersHidden) return '🙈 Winners are hidden from the public page (admin can still see them).';
+  if (g.winnersVisible && g.winnersVisibleUntil) {
+    const ms = new Date(g.winnersVisibleUntil).getTime() - Date.now();
+    const hrs = Math.floor(ms / 3600000), mins = Math.floor(ms % 3600000 / 60000);
+    return `🏆 Winners showing publicly — hides in ${hrs}h ${mins}m (until ${new Date(g.winnersVisibleUntil).toLocaleString()}).`;
+  }
+  if (g.winnersVisible) return '🏆 Winners showing publicly — Always (no auto-hide).';
+  return '🏆 Winners display time finished — hidden from public page, still saved here.';
+}
 function renderEntrySummary() {
   const c = adminState.entryCounts || { total: 0, approved: 0, pending: 0, rejected: 0 };
   $('entrySummary').innerHTML = `
@@ -201,6 +214,7 @@ async function loadAdmin() {
       <div class="note">Prize: ${esc(g.prize)} · Ends: ${new Date(g.endsAt).toLocaleString()} · Winners: ${g.winnersCount} · Entries: ${g.entriesOpenRaw ? 'Open' : 'Closed'}${g.registrationLink ? ' · Registration link set ✓' : ' · No registration link yet'}</div>
       <div class="note">Entries — Total: <b>${g.entryCounts.total}</b> · Approved: <b>${g.entryCounts.approved}</b> · Pending: <b>${g.entryCounts.pending}</b> · Rejected: <b>${g.entryCounts.rejected}</b></div>
       <div class="note">Drawn: ${s.winners.filter(w => w.giveawayId === g.id).map(w => esc(w.discordUsername) + (w.announced ? ' (announced)' : '')).join(', ') || '—'}</div>
+      <div class="note">${esc(winnersVisibilityNote(g))}</div>
       <div class="actions">
         <button type="button" class="small ghost" data-edit="${g.id}">Edit</button>
         <a class="live-link-btn" href="/live?g=${g.id}" target="_blank" rel="noopener">🎥 Live Draw</a>
@@ -209,6 +223,10 @@ async function loadAdmin() {
         </label>
         <button type="button" class="small ghost" data-draw="${g.id}">🎲 Draw Winners</button>
         <button type="button" class="small ghost" data-announce="${g.id}">📣 Announce Winners</button>
+        ${g.winnersHidden
+          ? `<button type="button" class="small ghost" data-show-winners="${g.id}">👁 Show Winners Again</button>`
+          : `<button type="button" class="small ghost" data-hide-winners="${g.id}">🙈 Hide Winners Now</button>`}
+        <button type="button" class="small ghost danger" data-reset-winners="${g.id}">🔄 Reset Winners / Refresh (Emergency)</button>
       </div>
     </div>`).join('') || '<p class="note">No giveaway yet. Create the first one above.</p>';
   const gf = $('entryGiveawayFilter');
@@ -221,7 +239,7 @@ async function loadAdmin() {
   document.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
     const g = s.giveaways.find(x => x.id === Number(b.dataset.edit));
     $('gId').value = g.id; $('gTitleIn').value = g.title; $('gPrizeIn').value = g.prize;
-    $('gWinnersIn').value = g.winnersCount; $('gRulesIn').value = g.rules; $('gRegLinkIn').value = g.registrationLink || ''; $('gOpenIn').checked = g.entriesOpenRaw;
+    $('gWinnersIn').value = g.winnersCount; $('gDisplayHoursIn').value = String(g.winnersDisplayHours ?? 12); $('gRulesIn').value = g.rules; $('gRegLinkIn').value = g.registrationLink || ''; $('gOpenIn').checked = g.entriesOpenRaw;
     const d = new Date(g.endsAt); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
     $('gEndsIn').value = d.toISOString().slice(0, 16);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -245,6 +263,21 @@ async function loadAdmin() {
     try { await adminFetch(`/api/admin/giveaways/${b.dataset.announce}/announce`, { method: 'POST', body: '{}' }); loadAdmin(); }
     catch (err) { alert(err.message); }
   }));
+  document.querySelectorAll('[data-hide-winners]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Hide winners from the public page now? Winners stay saved in admin.')) return;
+    try { await adminFetch(`/api/admin/giveaways/${b.dataset.hideWinners}/hide-winners`, { method: 'POST', body: '{}' }); loadAdmin(); }
+    catch (err) { alert(err.message); }
+  }));
+  document.querySelectorAll('[data-show-winners]').forEach(b => b.addEventListener('click', async () => {
+    try { await adminFetch(`/api/admin/giveaways/${b.dataset.showWinners}/show-winners`, { method: 'POST', body: '{}' }); loadAdmin(); }
+    catch (err) { alert(err.message); }
+  }));
+  document.querySelectorAll('[data-reset-winners]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('EMERGENCY RESET: clear drawn/announced winners and reopen entries so the draw can be done again?\n\nEntries will NOT be deleted.')) return;
+    try { const r = await adminFetch(`/api/admin/giveaways/${b.dataset.resetWinners}/reset-winners`, { method: 'POST', body: '{}' });
+      alert('✅ ' + r.message); loadAdmin();
+    } catch (err) { alert(err.message); }
+  }));
 }
 ['entrySearch', 'entryStatusFilter', 'entryGiveawayFilter'].forEach(id => {
   $(id).addEventListener('input', renderEntries);
@@ -264,12 +297,12 @@ $('giveawayForm').addEventListener('submit', async (e) => {
       id: $('gId').value ? Number($('gId').value) : undefined,
       title: $('gTitleIn').value, prize: $('gPrizeIn').value,
       endsAt: new Date($('gEndsIn').value).toISOString(),
-      winnersCount: Number($('gWinnersIn').value), rules: $('gRulesIn').value, registrationLink: $('gRegLinkIn').value.trim(),
+      winnersCount: Number($('gWinnersIn').value), winnersDisplayHours: Number($('gDisplayHoursIn').value), rules: $('gRulesIn').value, registrationLink: $('gRegLinkIn').value.trim(),
       entriesOpen: $('gOpenIn').checked, isActive: true }) });
     setMsg('gMsg', '✅ Giveaway saved.', true); loadAdmin();
   } catch (err) { setMsg('gMsg', err.message, false); }
 });
-$('newGiveawayBtn').addEventListener('click', () => { $('giveawayForm').reset(); $('gId').value = ''; $('gOpenIn').checked = true; });
+$('newGiveawayBtn').addEventListener('click', () => { $('giveawayForm').reset(); $('gId').value = ''; $('gOpenIn').checked = true; $('gDisplayHoursIn').value = '12'; });
 $('pwForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try { await adminFetch('/api/admin/password', { method: 'POST', body: JSON.stringify({ newPassword: $('newPw').value }) });
@@ -321,6 +354,7 @@ function renderLiveWinners(winners, announced) {
     </div>`).join('');
   $('liveAnnounced').hidden = !announced;
   $('liveAnnounceBtn').hidden = !(winners.length && !announced);
+  $('liveResetBtn').hidden = !winners.length;
 }
 
 function liveApprovedCount() { return liveData ? liveData.participants.length : 0; }
@@ -392,6 +426,7 @@ async function announceLive() {
   await adminFetch(`/api/admin/giveaways/${liveGid}/announce`, { method: 'POST', body: '{}' });
   $('liveAnnounced').hidden = false;
   $('liveAnnounceBtn').hidden = true;
+  $('liveResetBtn').hidden = false;
   $('liveDrawBtn').disabled = true;
   $('liveDrawBtn').textContent = '✅ Winners Announced';
   setLiveWinnerCountEnabled(false);
@@ -461,6 +496,14 @@ $('liveDrawBtn').addEventListener('click', async () => {
     setLiveWinnerCountEnabled(true);
   }
   liveDrawing = false;
+});
+$('liveResetBtn').addEventListener('click', async () => {
+  if (!confirm('EMERGENCY RESET: clear drawn/announced winners and reopen entries so the draw can be done again?\n\nEntries will NOT be deleted.')) return;
+  try {
+    await adminFetch(`/api/admin/giveaways/${liveGid}/reset-winners`, { method: 'POST', body: '{}' });
+    setMsg('liveMsg', '✅ Winners reset. Entries are open again — draw can be done again.', true);
+    loadLive();
+  } catch (err) { setMsg('liveMsg', err.message, false); }
 });
 $('liveAnnounceBtn').addEventListener('click', async () => {
   try { await announceLive(); liveData.announced = true; }

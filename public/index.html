@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=9">
+<link rel="stylesheet" href="/styles.css?v=10">
 </head>
 <body>
 <header class="hero">
@@ -135,6 +135,15 @@
         <label>Prize <input id="gPrizeIn" required maxlength="200" placeholder="e.g. 5 x $10K Funded Accounts"></label>
         <label>End Date &amp; Time <input id="gEndsIn" type="datetime-local" required></label>
         <label>Number of Winners <input id="gWinnersIn" type="number" min="1" max="100" value="1" required></label>
+        <label>Show Winners on Public Page For
+          <select id="gDisplayHoursIn">
+            <option value="6">6 hours</option>
+            <option value="12" selected>12 hours</option>
+            <option value="24">24 hours</option>
+            <option value="72">3 days</option>
+            <option value="0">Always</option>
+          </select>
+        </label>
         <label>Rules (internal note — not shown on the public page) <textarea id="gRulesIn" rows="4" maxlength="3000" placeholder="Optional internal note"></textarea></label>
         <label>Registration Link (Funding Pips) <input id="gRegLinkIn" type="url" maxlength="500" placeholder="https://… paste the registration link here (leave empty to show &quot;coming soon&quot;)"></label>
         <label class="check"><input id="gOpenIn" type="checkbox" checked> Entries open</label>
@@ -205,6 +214,7 @@
     <div class="live-actions">
       <button type="button" id="liveDrawBtn" class="live-draw-btn">🎲 Draw Winners</button>
       <button type="button" id="liveAnnounceBtn" class="ghost" hidden>📣 Announce Winners</button>
+      <button type="button" id="liveResetBtn" class="ghost" hidden>🔄 Reset Winners (Emergency)</button>
       <button type="button" id="liveFullscreenBtn" class="ghost">⛶ Fullscreen</button>
       <a class="live-back" href="/admin">← Back to Admin</a>
     </div>
@@ -221,6 +231,6 @@
   <p class="note">Trading involves risk. This giveaway is a promotional event; winners are selected only from verified, approved entries.</p>
   <p><a href="/admin" id="adminLink">Admin</a> · <a href="/" id="homeLink" hidden>Back to Giveaway</a></p>
 </footer>
-<script src="/app.js?v=9"></script>
+<script src="/app.js?v=10"></script>
 </body>
 </html>
