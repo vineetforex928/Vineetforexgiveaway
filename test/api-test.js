@@ -24,6 +24,9 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
 
     let r = await fetch(BASE + '/'); const home = await r.text();
     check('Homepage renders', r.status === 200 && home.includes('VINEET') && home.includes('Partner Prop Firms') && home.includes('Check Your Entry Status'));
+    check('Structured participation rules on homepage', home.includes('Follow the Rules to Participate in the Giveaway') && home.includes('@vineet_forex') && home.includes('Subscribe to the YouTube channel') && home.includes('Register on the link below for'));
+    check('Registration link placeholder reserved on homepage', (home.match(/Registration link coming soon/g) || []).length >= 2 && home.includes('data-reg-link'));
+    check('Admin form has registration link field', home.includes('id="gRegLinkIn"'));
     r = await fetch(BASE + '/admin'); check('Admin page renders', r.status === 200 && (await r.text()).includes('Admin Login'));
     r = await fetch(BASE + '/assets/logo.png'); check('Logo asset served', r.status === 200 && r.headers.get('content-type') === 'image/png');
     r = await fetch(BASE + '/assets/firms/shark-funded.png'); check('Firm logo served', r.status === 200);
@@ -61,6 +64,20 @@ const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8
 
     a = await call('GET', '/api/public');
     check('Public sees active giveaway + countdown date', a.data.giveaway && a.data.giveaway.title === 'Test Giveaway' && !!a.data.giveaway.endsAt);
+
+    check('Registration link empty by default (placeholder state)', a.data.giveaway.registrationLink === '');
+    a = await call('POST', '/api/admin/giveaways', { id: gid, title: 'Test Giveaway', prize: '1 x $5K Account',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 1, rules: 'Use code VINEETFOREX.',
+      registrationLink: 'javascript:alert(1)', entriesOpen: true }, true);
+    check('Invalid registration link rejected', a.status === 400);
+    a = await call('POST', '/api/admin/giveaways', { id: gid, title: 'Test Giveaway', prize: '1 x $5K Account',
+      endsAt: new Date(Date.now() + 86400000).toISOString(), winnersCount: 1, rules: 'Use code VINEETFOREX.',
+      registrationLink: 'https://fundingpips.example.com/register?code=VINEETFOREX', entriesOpen: true }, true);
+    check('Registration link saved via admin update', a.status === 200);
+    a = await call('GET', '/api/public');
+    check('Public API shows registration link', a.data.giveaway.registrationLink === 'https://fundingpips.example.com/register?code=VINEETFOREX');
+    a = await call('GET', '/api/admin/state', null, true);
+    check('Admin state shows registration link for editing', a.data.giveaways[0].registrationLink === 'https://fundingpips.example.com/register?code=VINEETFOREX');
 
     a = await call('POST', '/api/entries', { discordUsername: 'Trader_Rahul', firm: 'Shark Funded', proofBase64: PNG_1PX });
     check('Entry submit works', a.status === 201);
