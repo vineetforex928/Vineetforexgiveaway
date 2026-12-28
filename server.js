@@ -329,6 +329,31 @@ async function handleApi(req, res, url) {
     await db.q('UPDATE entries SET status = $1 WHERE id = $2', [body.status, Number(entryStatus[1])]);
     return sendJson(res, 200, { ok: true });
   }
+  // Delete a single entry (with its proof) — admin only.
+  const entryDelete = p.match(/^\/api\/admin\/entries\/(\d+)\/delete$/);
+  if (entryDelete && m === 'POST') {
+    const rows = await db.q('SELECT id, discord_username FROM entries WHERE id = $1', [Number(entryDelete[1])]);
+    if (!rows.length) return sendJson(res, 404, { error: 'Entry not found.' });
+    await db.q('DELETE FROM winners WHERE entry_id = $1', [Number(entryDelete[1])]);
+    await db.q('DELETE FROM entries WHERE id = $1', [Number(entryDelete[1])]);
+    return sendJson(res, 200, { ok: true, message: `Entry of ${rows[0].discord_username} deleted.` });
+  }
+  // Clear/refresh all entries of one giveaway for the next giveaway:
+  // deletes entries + winners/draw state, reopens entries. Other
+  // giveaways are untouched. Admin only, UI confirms first.
+  const clearMatch = p.match(/^\/api\/admin\/giveaways\/(\d+)\/clear-entries$/);
+  if (clearMatch && m === 'POST') {
+    const gid = Number(clearMatch[1]);
+    const gRows = await db.q('SELECT id, title FROM giveaways WHERE id = $1', [gid]);
+    if (!gRows.length) return sendJson(res, 404, { error: 'Giveaway not found.' });
+    const cnt = await db.q('SELECT COUNT(*) AS n FROM entries WHERE giveaway_id = $1', [gid]);
+    const deleted = Number(cnt[0].n);
+    await db.q('DELETE FROM winners WHERE giveaway_id = $1', [gid]);
+    await db.q('DELETE FROM entries WHERE giveaway_id = $1', [gid]);
+    await db.q('UPDATE giveaways SET announced_at = NULL, winners_hidden = $1, entries_open = $2 WHERE id = $3',
+      [db.kind === 'postgres' ? false : 0, db.kind === 'postgres' ? true : 1, gid]);
+    return sendJson(res, 200, { ok: true, deleted, message: `${deleted} entr${deleted === 1 ? 'y' : 'ies'} cleared from "${gRows[0].title}". Entries are open again for the next giveaway.` });
+  }
   if (p === '/api/admin/giveaways' && m === 'POST') {
     const body = await readJson(req).catch(() => ({}));
     const title = clean(body.title, 120), prize = clean(body.prize, 200), rules = clean(body.rules, 3000);
