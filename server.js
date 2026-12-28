@@ -70,6 +70,14 @@ const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const loginFails = new Map();
 function loginBlocked(ip) { const r = loginFails.get(ip); return r && r.count >= 8 && Date.now() - r.at < 15 * 60 * 1000; }
 function loginFailed(ip) { const r = loginFails.get(ip) || { count: 0, at: Date.now() }; r.count++; r.at = Date.now(); loginFails.set(ip, r); }
+// simple entry-status rate-limit (per IP): max 30 checks per 10 minutes
+const statusHits = new Map();
+function statusBlocked(ip) {
+  const now = Date.now();
+  const hits = (statusHits.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  hits.push(now); statusHits.set(ip, hits);
+  return hits.length > 30;
+}
 
 /* ---------------- HTTP helpers ---------------- */
 function sendJson(res, code, obj, headers = {}) {
@@ -154,6 +162,18 @@ async function handleApi(req, res, url) {
       throw e;
     }
     return sendJson(res, 201, { ok: true, message: 'Entry submitted successfully. Good luck!' });
+  }
+
+  if (p === '/api/status' && m === 'GET') {
+    if (statusBlocked(ip)) return sendJson(res, 429, { error: 'Too many checks. Please try again in a few minutes.' });
+    const username = String(url.searchParams.get('username') ?? '').trim();
+    if (username.length > 64 || !/^[A-Za-z0-9._# -]{2,64}$/.test(username)) return sendJson(res, 400, { error: 'Please enter a valid Discord username.' });
+    const g = await currentGiveaway();
+    if (!g) return sendJson(res, 200, { status: 'no_giveaway' });
+    const rows = await db.q('SELECT status FROM entries WHERE giveaway_id = $1 AND username_lower = $2', [g.id, username.toLowerCase()]);
+    if (!rows.length) return sendJson(res, 200, { status: 'not_found' });
+    const status = ['pending', 'approved', 'rejected'].includes(rows[0].status) ? rows[0].status : 'pending';
+    return sendJson(res, 200, { status });
   }
 
   /* ---- Admin ---- */
