@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VINEETFOREX Giveaway</title>
+<meta name="description" content="Official VINEETFOREX giveaways for traders using code VINEETFOREX at our partner prop firms.">
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="logo-wrap"><img class="logo" src="/assets/logo.png" alt="Vineet Forex"></div>
+  <h1>VINEET<span class="cyan">FOREX</span></h1>
+  <p class="tagline">Official Giveaway</p>
+  <p class="sub">Exclusive giveaways for traders who use code <strong>VINEETFOREX</strong> at our partner prop firms.</p>
+</header>
+
+<main id="publicView">
+  <section class="card" id="giveawayCard">
+    <h2 id="gTitle">Next giveaway coming soon</h2>
+    <p class="prize" id="gPrize">Stay tuned — a new giveaway will be announced here.</p>
+    <div class="countdown" id="countdown" hidden>
+      <div><span id="cdD">0</span><small>Days</small></div>
+      <div><span id="cdH">0</span><small>Hours</small></div>
+      <div><span id="cdM">0</span><small>Minutes</small></div>
+      <div><span id="cdS">0</span><small>Seconds</small></div>
+    </div>
+    <p class="rules" id="gRules"></p>
+  </section>
+
+  <section>
+    <h2 class="section-title">Our Partner Prop Firms</h2>
+    <p class="section-sub">Use code <strong class="cyan">VINEETFOREX</strong> at any partner firm to become eligible.</p>
+    <div class="firms" id="firms"></div>
+  </section>
+
+  <section class="card" id="entryCard">
+    <h2>Enter the Giveaway</h2>
+    <form id="entryForm">
+      <label>Discord Username
+        <input id="discordUsername" required maxlength="64" placeholder="e.g. trader_rahul" autocomplete="off">
+      </label>
+      <label>Prop Firm (where you used the code)
+        <select id="firm" required><option value="">Select your prop firm</option></select>
+      </label>
+      <label>Proof Screenshot <span class="hint">(showing code VINEETFOREX used, max 3 MB)</span>
+        <input id="proof" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required>
+      </label>
+      <img id="proofPreview" class="preview" hidden alt="Proof preview">
+      <button type="submit" id="submitBtn">Submit Entry</button>
+      <p class="msg" id="entryMsg"></p>
+    </form>
+    <p class="note">One entry per Discord username. Entries are private and verified by our team — only approved entries enter the winner draw.</p>
+  </section>
+
+  <section class="card">
+    <h2>🏆 Winners</h2>
+    <div id="winners"><p class="note">Winners will be announced here.</p></div>
+  </section>
+</main>
+
+<main id="adminView" hidden>
+  <section class="card" id="loginCard">
+    <h2>Admin Login</h2>
+    <form id="loginForm">
+      <label>Admin Password <input id="adminPassword" type="password" required autocomplete="current-password"></label>
+      <button type="submit">Log In</button>
+      <p class="msg" id="loginMsg"></p>
+    </form>
+  </section>
+
+  <div id="panel" hidden>
+    <section class="card">
+      <h2>Create / Edit Giveaway</h2>
+      <form id="giveawayForm">
+        <input type="hidden" id="gId">
+        <label>Title <input id="gTitleIn" required maxlength="120" placeholder="e.g. January Mega Giveaway"></label>
+        <label>Prize <input id="gPrizeIn" required maxlength="200" placeholder="e.g. 5 x $10K Funded Accounts"></label>
+        <label>End Date &amp; Time <input id="gEndsIn" type="datetime-local" required></label>
+        <label>Number of Winners <input id="gWinnersIn" type="number" min="1" max="100" value="1" required></label>
+        <label>Rules <textarea id="gRulesIn" rows="4" maxlength="3000" placeholder="Entry rules shown on the public page"></textarea></label>
+        <label class="check"><input id="gOpenIn" type="checkbox" checked> Entries open</label>
+        <button type="submit">Save Giveaway</button>
+        <button type="button" class="ghost" id="newGiveawayBtn">New Giveaway</button>
+        <p class="msg" id="gMsg"></p>
+      </form>
+      <div id="giveawayList"></div>
+    </section>
+
+    <section class="card">
+      <h2>Entries</h2>
+      <div id="entryList"><p class="note">No entries yet.</p></div>
+    </section>
+
+    <section class="card">
+      <h2>Change Admin Password</h2>
+      <form id="pwForm">
+        <label>New Password (min 8 characters) <input id="newPw" type="password" minlength="8" required autocomplete="new-password"></label>
+        <button type="submit">Change Password</button>
+        <p class="msg" id="pwMsg"></p>
+      </form>
+      <button class="ghost" id="logoutBtn">Log Out</button>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <p>VINEETFOREX Giveaway · Code: <strong class="cyan">VINEETFOREX</strong></p>
+  <p class="note">Trading involves risk. This giveaway is a promotional event; winners are selected only from verified, approved entries.</p>
+  <p><a href="/admin" id="adminLink">Admin</a> · <a href="/" id="homeLink" hidden>Back to Giveaway</a></p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
