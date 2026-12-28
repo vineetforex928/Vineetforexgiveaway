@@ -58,6 +58,18 @@
     <p class="note">One entry per Discord username. Entries are private and verified by our team — only approved entries enter the winner draw.</p>
   </section>
 
+  <section class="card" id="statusCard">
+    <h2>Check Your Entry Status</h2>
+    <p class="note">Already entered? Enter your Discord username to see whether your entry is pending, approved or rejected.</p>
+    <form id="statusForm">
+      <label>Discord Username
+        <input id="statusUsername" required maxlength="64" placeholder="e.g. trader_rahul" autocomplete="off">
+      </label>
+      <button type="submit" id="statusBtn">Check Status</button>
+      <p class="status-result" id="statusResult" hidden></p>
+    </form>
+  </section>
+
   <section class="card">
     <h2>🏆 Winners</h2>
     <div id="winners"><p class="note">Winners will be announced here.</p></div>

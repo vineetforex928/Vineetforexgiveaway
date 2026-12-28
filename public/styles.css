@@ -45,6 +45,11 @@ button.small{padding:8px 14px;font-size:14px;margin-top:0}
 .preview{max-width:100%;max-height:260px;border-radius:12px;margin-top:12px;border:1px solid var(--line)}
 .check{display:flex;align-items:center;gap:10px}
 .check input{width:auto;margin:0}
+.status-result{margin-top:16px;padding:14px 16px;border-radius:12px;font-weight:700;line-height:1.55;border:1px solid var(--line);background:#071530;color:var(--text)}
+.status-result.pending{background:#3a2a07;border-color:#b45309;color:#fde68a}
+.status-result.approved{background:#0b2e1a;border-color:#16a34a;color:#86efac}
+.status-result.rejected{background:#3a0d0d;border-color:#b91c1c;color:#fca5a5}
+.status-result.not_found,.status-result.no_giveaway,.status-result.neutral{background:#071530;border-color:var(--line);color:var(--muted)}
 .winner{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 4px;border-bottom:1px solid var(--line)}
 .winner b{color:var(--cyan)}
 .entry{border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0;background:#081733}

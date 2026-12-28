@@ -88,6 +88,34 @@ $('entryForm').addEventListener('submit', async (e) => {
   $('submitBtn').disabled = false;
 });
 
+const STATUS_MESSAGES = {
+  pending: '⏳ Pending — Your entry is under review.',
+  approved: '✅ Approved — Your entry is approved — you are in the winner draw.',
+  rejected: '❌ Rejected — Your entry was not approved. Please check the rules and proof, or contact the team on Discord.',
+  not_found: 'No entry found for this username in the current giveaway.',
+  no_giveaway: 'No giveaway is live right now. Please check back when the next giveaway is announced.',
+};
+$('statusForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = $('statusUsername').value.trim();
+  const result = $('statusResult');
+  if (!username) return;
+  $('statusBtn').disabled = true;
+  result.hidden = false; result.className = 'status-result neutral'; result.textContent = 'Checking…';
+  try {
+    const res = await fetch('/api/status?username=' + encodeURIComponent(username));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not check your status. Please try again.');
+    const status = STATUS_MESSAGES[data.status] ? data.status : 'not_found';
+    result.className = 'status-result ' + status;
+    result.textContent = STATUS_MESSAGES[status];
+  } catch (err) {
+    result.className = 'status-result rejected';
+    result.textContent = err.message;
+  }
+  $('statusBtn').disabled = false;
+});
+
 /* ---------------- Admin ---------------- */
 async function adminFetch(url, opts = {}) {
   const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
